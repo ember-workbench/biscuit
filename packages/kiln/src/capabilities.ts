@@ -2,7 +2,7 @@
 //
 // Kiln has no API schema. So this list stands in for the operation list of the parity check:
 // each capability has an action (`Action.operation`), or an entry in `skipped` with the reason
-// and the place in Kiln that shows it. The paths are of https://github.com/joegaudet/kiln at
+// and the place in Kiln that shows it. The paths are of https://github.com/ember-workbench/kiln at
 // the commit 2c7522b8ea9f12ee60bbe781a57e30ac74998810. "Plan" is
 // docs/prd/2026-12-04-kiln-plan/index.html. "Tracker plan" is
 // docs/prd/2026-12-06-kiln-tracker/index.html.

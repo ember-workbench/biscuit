@@ -1,5 +1,5 @@
 // The test cases of Kiln for its queries and its loaders. Copied from
-// https://github.com/joegaudet/kiln (MIT), commit 2c7522b8ea9f12ee60bbe781a57e30ac74998810:
+// https://github.com/ember-workbench/kiln (MIT), commit 2c7522b8ea9f12ee60bbe781a57e30ac74998810:
 // packages/github/tests/queries.test.ts, packages/stacks/tests/load.test.ts and
 // packages/stacks/tests/load-links.test.ts. Kiln also checks each query against the GitHub
 // schema of @octokit/graphql-schema. This package has no GitHub GraphQL schema, so
@@ -257,7 +257,10 @@ describe('loadLinks (Kiln: load-links.test.ts)', () => {
   it('reads the knowledge base of each repo with one query', async () => {
     const graphql = fakeGraphql({})
 
-    const links = await loadLinks(graphql, ['joegaudet/ember-lattice', 'joegaudet/kiln'])
+    const links = await loadLinks(graphql, [
+      'ember-workbench/ember-lattice',
+      'ember-workbench/kiln',
+    ])
 
     expect(graphql.calls.map(c => c.operation)).toEqual(['KilnLinks'])
     expect(graphql.calls[0]!.variables).toMatchObject({
@@ -267,7 +270,7 @@ describe('loadLinks (Kiln: load-links.test.ts)', () => {
       o1: 'joegaudet',
       n1: 'kiln',
     })
-    const lattice = links.get('joegaudet/ember-lattice')!
+    const lattice = links.get('ember-workbench/ember-lattice')!
     expect(lattice.state).toBe('ok')
     if (lattice.state !== 'ok') return
     expect(lattice.docs.folder).toBe('docs')
@@ -276,20 +279,23 @@ describe('loadLinks (Kiln: load-links.test.ts)', () => {
       'https://claude.ai/artifact/LatticePlan',
     )
     expect(lattice.docs.pagesUrl).toBe('https://ember-workbench.dev/ember-lattice/')
-    expect(links.get('joegaudet/kiln')).toEqual({ state: 'none' })
+    expect(links.get('ember-workbench/kiln')).toEqual({ state: 'none' })
   })
 
   it('reads the folder that the config gives with a second query, for those repos only', async () => {
     const graphql = fakeGraphql({
       files: {
-        'joegaudet/meridian': {
+        'ember-workbench/meridian': {
           '.skillsaw/config.json': JSON.stringify({ docs: { tree: 'kb' } }),
           'kb/links.json': JSON.stringify(latticeLinks()),
         },
       },
     })
 
-    const links = await loadLinks(graphql, ['joegaudet/ember-lattice', 'joegaudet/meridian'])
+    const links = await loadLinks(graphql, [
+      'ember-workbench/ember-lattice',
+      'ember-workbench/meridian',
+    ])
 
     expect(graphql.calls.map(c => c.variables['l0'])).toEqual([
       'HEAD:docs/links.json',
@@ -297,9 +303,9 @@ describe('loadLinks (Kiln: load-links.test.ts)', () => {
     ])
     expect(graphql.calls[1]!.variables['n0']).toBe('meridian')
     expect(graphql.calls[1]!.variables['n1']).toBeUndefined()
-    const meridian = links.get('joegaudet/meridian')!
+    const meridian = links.get('ember-workbench/meridian')!
     expect(meridian.state === 'ok' && meridian.docs.folder).toBe('kb')
-    expect(links.get('joegaudet/ember-lattice')!.state).toBe('ok')
+    expect(links.get('ember-workbench/ember-lattice')!.state).toBe('ok')
   })
 
   it('reports a failed read for each repo, and makes no call with no repo', async () => {

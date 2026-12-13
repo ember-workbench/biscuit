@@ -3,7 +3,7 @@
 **Kiln has no data API today.** So this connector reads GitHub through the model of Kiln:
 stacks of pull requests, and `links.json`. **It has no writes.**
 
-[Kiln](https://github.com/joegaudet/kiln) is a review app for stacks of GitHub pull requests.
+[Kiln](https://github.com/ember-workbench/kiln) is a review app for stacks of GitHub pull requests.
 The desktop app and the PWA call `api.github.com` directly, with the token of a GitHub user.
 The only server of Kiln is an auth worker with three routes. It stores nothing. Kiln has no API
 token of its own and it sends no event. A "Kiln Tracker" server and an MCP endpoint are in the
@@ -162,13 +162,13 @@ The open pull requests of the connected user, in the groups of Kiln:
 
 ```ts
 {
-  id: 'joegaudet/ember-lattice#stack-12',
-  kind: 'stack', label: 'Stack #12', repo: 'joegaudet/ember-lattice', base: 'main', size: 4,
+  id: 'ember-workbench/ember-lattice#stack-12',
+  kind: 'stack', label: 'Stack #12', repo: 'ember-workbench/ember-lattice', base: 'main', size: 4,
   mergeLine: 224, // the highest pull request that can merge with each one below it
   rollup: { pullRequests: 4, green: 1, allGreen: false, drafts: 1, needsRestack: 1, … },
   pullRequests: [ // top first
     {
-      ref: { connector: 'github', type: 'pull_request', id: 'joegaudet/ember-lattice#231' },
+      ref: { connector: 'github', type: 'pull_request', id: 'ember-workbench/ember-lattice#231' },
       number: 231, title: '…', url: 'https://github.com/…/pull/231', kilnUrl: '…',
       head: 'virtual/pinning', base: 'virtual/measure', isDraft: true,
       reviewDecision: 'REVIEW_REQUIRED', checks: 'PENDING',
@@ -269,7 +269,7 @@ Kiln, and they accept only the origins of Kiln.
   not invent one.
 
 **A stack record.** `data` is the stack of `kiln.stacks.list`, without `links`. `title` is
-"Stack #12 of joegaudet/ember-lattice (#231, #229, #226, #224)". It has no `url`: Kiln has no
+"Stack #12 of ember-workbench/ember-lattice (#231, #229, #226, #224)". It has no `url`: Kiln has no
 page for a stack.
 
 **A link record.** `data` is the item of `links.json` (`title`, `issue`, `reqs`, `decisions`,

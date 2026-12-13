@@ -168,7 +168,7 @@ export function world(): World {
         updatedAt: '2026-12-05T09:00:00.000Z',
         publish: {
           state: 'merged',
-          prUrl: 'https://github.com/joegaudet/millwork/pull/31',
+          prUrl: 'https://github.com/ember-workbench/millwork/pull/31',
           key: 'note/2026-12-02-enums',
           hash: 'abc123',
           error: null,
@@ -189,7 +189,7 @@ export const INDEX = {
   projects: [
     {
       slug: 'millwork',
-      repo: 'joegaudet/millwork',
+      repo: 'ember-workbench/millwork',
       name: 'Millwork',
       docs: 'https://joegaudet.com/millwork/',
       pagesUrl: 'https://joegaudet.com/millwork/docs/',

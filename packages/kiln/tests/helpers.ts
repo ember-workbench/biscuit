@@ -151,7 +151,8 @@ export function prNode226(): Record<string, unknown> {
             name: 'test / unit (node 24)',
             status: 'COMPLETED',
             conclusion: 'SUCCESS',
-            detailsUrl: 'https://github.com/joegaudet/ember-lattice/actions/runs/7001/job/9226',
+            detailsUrl:
+              'https://github.com/ember-workbench/ember-lattice/actions/runs/7001/job/9226',
             startedAt: '2026-12-04T08:31:00Z',
             completedAt: '2026-12-04T08:35:00Z',
             checkSuite: { workflowRun: { databaseId: 7001, workflow: { name: 'CI' } } },

@@ -16,7 +16,7 @@ export interface KilnActionOptions {
 const repoProperty = {
   type: 'string',
   pattern: '^[^/\\s]+/[^/\\s]+$',
-  description: 'The repository, as owner/name. Example: joegaudet/ember-lattice.',
+  description: 'The repository, as owner/name. Example: ember-workbench/ember-lattice.',
 }
 const numberProperty = {
   type: 'integer',

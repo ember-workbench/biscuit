@@ -1,5 +1,5 @@
 // The test cases of Kiln for the groups, the signals and the list mapper. Copied from
-// https://github.com/joegaudet/kiln (MIT), commit 2c7522b8ea9f12ee60bbe781a57e30ac74998810:
+// https://github.com/ember-workbench/kiln (MIT), commit 2c7522b8ea9f12ee60bbe781a57e30ac74998810:
 // packages/stacks/tests/groups.test.ts, signals.test.ts and from-github.test.ts.
 // Changes: the enum members are their string values.
 import { describe, expect, it } from 'vitest'
@@ -51,9 +51,12 @@ describe('a GitHub stack (Kiln: groups.test.ts)', () => {
   })
 
   it('keeps two stacks of two repos apart, in the order of the list', () => {
-    const other = stack12().map(p => ({ ...p, repo: 'joegaudet/harnessed', id: `${p.id}-h` }))
+    const other = stack12().map(p => ({ ...p, repo: 'ember-workbench/harnessed', id: `${p.id}-h` }))
     const { groups } = groupPullRequests([...stack12(), ...other])
-    expect(groups.map(g => g.repo)).toEqual(['joegaudet/ember-lattice', 'joegaudet/harnessed'])
+    expect(groups.map(g => g.repo)).toEqual([
+      'ember-workbench/ember-lattice',
+      'ember-workbench/harnessed',
+    ])
   })
 })
 
@@ -107,7 +110,7 @@ describe('the pull requests with no GitHub stack (Kiln: groups.test.ts)', () => 
   it('do not chain across repos', () => {
     const { groups } = groupPullRequests([
       pr({ number: 10, base: 'main', head: 'a' }),
-      pr({ number: 11, base: 'a', head: 'b', repo: 'joegaudet/harnessed' }),
+      pr({ number: 11, base: 'a', head: 'b', repo: 'ember-workbench/harnessed' }),
     ])
     expect(groups.map(g => g.kind)).toEqual(['single', 'single'])
   })
@@ -202,12 +205,12 @@ const node: ListNode = {
   number: 226,
   title: 'Add the virtual rows',
   body: 'Fixes LAT-42',
-  url: 'https://github.com/joegaudet/ember-lattice/pull/226',
+  url: 'https://github.com/ember-workbench/ember-lattice/pull/226',
   isDraft: false,
   state: 'OPEN',
   updatedAt: '2026-12-04T10:00:00Z',
   author: { login: 'joegaudet' },
-  repository: { nameWithOwner: 'joegaudet/ember-lattice' },
+  repository: { nameWithOwner: 'ember-workbench/ember-lattice' },
   baseRefName: 'virtual-1',
   headRefName: 'virtual-2',
   headRefOid: 'c0ffee1',
@@ -225,11 +228,11 @@ describe('fromListNodes (Kiln: from-github.test.ts)', () => {
     const [pull] = fromListNodes([node], new Map([['PR_kwDO1', 3]]))
     expect(pull).toEqual({
       id: 'PR_kwDO1',
-      repo: 'joegaudet/ember-lattice',
+      repo: 'ember-workbench/ember-lattice',
       number: 226,
       title: 'Add the virtual rows',
       body: 'Fixes LAT-42',
-      url: 'https://github.com/joegaudet/ember-lattice/pull/226',
+      url: 'https://github.com/ember-workbench/ember-lattice/pull/226',
       author: 'joegaudet',
       isDraft: false,
       base: 'virtual-1',

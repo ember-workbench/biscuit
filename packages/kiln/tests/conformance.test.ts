@@ -10,7 +10,7 @@ connectorConformance(kiln, {
   routes: service =>
     kilnGithub(service, {
       created: mixedNodes(),
-      pulls: { 'joegaudet/ember-lattice#226': prNode226() },
+      pulls: { 'ember-workbench/ember-lattice#226': prNode226() },
     }),
   connection: { kind: 'user', account: 'joegaudet' },
   // The parity check. Kiln has no API schema, so there is no operation list to read. The list
@@ -21,30 +21,30 @@ connectorConformance(kiln, {
   schemaOperations: [...CAPABILITIES],
   actionSamples: {
     'kiln.stacks.list': { links: true },
-    'kiln.stacks.get': { repo: 'joegaudet/ember-lattice', number: 226 },
-    'kiln.pullRequests.get': { repo: 'joegaudet/ember-lattice', number: 226 },
-    'kiln.links.get': { repo: 'joegaudet/ember-lattice' },
-    'kiln.links.forPullRequest': { repo: 'joegaudet/ember-lattice', number: 226 },
+    'kiln.stacks.get': { repo: 'ember-workbench/ember-lattice', number: 226 },
+    'kiln.pullRequests.get': { repo: 'ember-workbench/ember-lattice', number: 226 },
+    'kiln.links.get': { repo: 'ember-workbench/ember-lattice' },
+    'kiln.links.forPullRequest': { repo: 'ember-workbench/ember-lattice', number: 226 },
   },
   sync: {
     // Each pass derives each record again, in one page. So there is no middle cursor.
     stacks: {
       singlePage: true,
-      refetch: { connector: 'kiln', type: 'stack', id: 'joegaudet/ember-lattice#stack-12' },
+      refetch: { connector: 'kiln', type: 'stack', id: 'ember-workbench/ember-lattice#stack-12' },
     },
     links: {
       singlePage: true,
-      refetch: { connector: 'kiln', type: 'link', id: `joegaudet/ember-lattice:${PRD}#WI-8` },
+      refetch: { connector: 'kiln', type: 'link', id: `ember-workbench/ember-lattice:${PRD}#WI-8` },
     },
   },
   // Neither type maps onto a shared type. Both have a text for search and for the link pass.
   searchableTypes: ['stack', 'link'],
   referenceSamples: [
     {
-      text: 'Review https://ember-workbench.dev/kiln/app/#/pr/joegaudet/ember-lattice/226/files',
-      ref: pullRef('joegaudet/ember-lattice', 226),
+      text: 'Review https://ember-workbench.dev/kiln/app/#/pr/ember-workbench/ember-lattice/226/files',
+      ref: pullRef('ember-workbench/ember-lattice', 226),
     },
     { text: 'The list is at https://ember-workbench.dev/kiln/app/', ref: null },
-    { text: 'kiln://app/#/pr/joegaudet/ember-lattice/226/files', ref: null },
+    { text: 'kiln://app/#/pr/ember-workbench/ember-lattice/226/files', ref: null },
   ],
 })

@@ -7,9 +7,9 @@ const WorkbenchFooter = <template>
 <ul class="wb-links">
 <li><a href="https://ember-workbench.dev/biscuit/">Home</a></li>
 <li><a href="https://ember-workbench.dev/biscuit/guide/">Guide</a></li>
-<li><a href="https://github.com/joegaudet/biscuit">GitHub</a></li>
+<li><a href="https://github.com/ember-workbench/biscuit">GitHub</a></li>
 <li><a href="https://ember-workbench.dev/biscuit/llms.txt">llms.txt</a></li>
-<li><a href="https://github.com/joegaudet/biscuit/blob/main/CONTRIBUTING.md">Contributing</a></li>
+<li><a href="https://github.com/ember-workbench/biscuit/blob/main/CONTRIBUTING.md">Contributing</a></li>
 </ul>
 </div>
 <div class="wb-family">
