@@ -1,5 +1,5 @@
 // The test cases of Kiln for the groups, the signals and the list mapper. Copied from
-// https://github.com/ember-workbench/kiln (MIT), commit 2c7522b8ea9f12ee60bbe781a57e30ac74998810:
+// https://github.com/joegaudet/kiln (MIT), commit 2c7522b8ea9f12ee60bbe781a57e30ac74998810:
 // packages/stacks/tests/groups.test.ts, signals.test.ts and from-github.test.ts.
 // Changes: the enum members are their string values.
 import { describe, expect, it } from 'vitest'
@@ -202,7 +202,7 @@ const node: ListNode = {
   number: 226,
   title: 'Add the virtual rows',
   body: 'Fixes LAT-42',
-  url: 'https://github.com/ember-workbench/ember-lattice/pull/226',
+  url: 'https://github.com/joegaudet/ember-lattice/pull/226',
   isDraft: false,
   state: 'OPEN',
   updatedAt: '2026-12-04T10:00:00Z',
@@ -229,7 +229,7 @@ describe('fromListNodes (Kiln: from-github.test.ts)', () => {
       number: 226,
       title: 'Add the virtual rows',
       body: 'Fixes LAT-42',
-      url: 'https://github.com/ember-workbench/ember-lattice/pull/226',
+      url: 'https://github.com/joegaudet/ember-lattice/pull/226',
       author: 'joegaudet',
       isDraft: false,
       base: 'virtual-1',

@@ -1,4 +1,4 @@
-// Fixtures copied from the test suite of Kiln (https://github.com/ember-workbench/kiln, MIT,
+// Fixtures copied from the test suite of Kiln (https://github.com/joegaudet/kiln, MIT,
 // Copyright (c) 2026 Joe Gaudet), commit 2c7522b8ea9f12ee60bbe781a57e30ac74998810:
 // - `pr`, `stack12`: packages/stacks/tests/fixtures.ts
 // - `listNode`, `stack12Nodes`, `listData`, `restackData`, `latticeLinks`, `latticeTree`,
@@ -19,7 +19,7 @@ export function pr(fields: Partial<PullRequest> & { number: number }): PullReque
     repo: 'joegaudet/ember-lattice',
     title: `Change ${fields.number}`,
     body: '',
-    url: `https://github.com/ember-workbench/ember-lattice/pull/${fields.number}`,
+    url: `https://github.com/joegaudet/ember-lattice/pull/${fields.number}`,
     author: 'joegaudet',
     isDraft: false,
     base: 'main',

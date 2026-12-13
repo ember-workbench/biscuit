@@ -123,7 +123,7 @@ describe('kiln.stacks.list', () => {
     expect(stack!.pullRequests[2]).toMatchObject({
       ref: { connector: 'github', type: 'pull_request', id: 'joegaudet/ember-lattice#226' },
       title: 'Port the virtualizer test file',
-      url: 'https://github.com/ember-workbench/ember-lattice/pull/226',
+      url: 'https://github.com/joegaudet/ember-lattice/pull/226',
       kilnUrl: 'https://ember-workbench.dev/kiln/app/#/pr/joegaudet/ember-lattice/226/conversation',
       head: 'virtual/port-tests',
       base: 'virtual/package',
@@ -273,7 +273,7 @@ describe('kiln.pullRequests.get', () => {
         name: 'test / unit (node 24)',
         status: 'COMPLETED',
         conclusion: 'SUCCESS',
-        url: 'https://github.com/ember-workbench/ember-lattice/actions/runs/7001/job/9226',
+        url: 'https://github.com/joegaudet/ember-lattice/actions/runs/7001/job/9226',
         workflow: 'CI',
       },
       {
@@ -398,7 +398,7 @@ describe('kiln.links.get and kiln.links.forPullRequest', () => {
     expect(out['pullRequest']).toMatchObject({
       repo: 'joegaudet/ember-lattice',
       number: 226,
-      url: 'https://github.com/ember-workbench/ember-lattice/pull/226',
+      url: 'https://github.com/joegaudet/ember-lattice/pull/226',
     })
     expect(out['links']).toMatchObject({
       gap: null,
@@ -442,7 +442,7 @@ describe('the records of the mirror', () => {
     expect(record.url).toBeUndefined()
     expect(record.shared).toBeUndefined()
     expect(record.text).toContain(
-      '#226 Port the virtualizer test file (Approved, Checks pass, Up to date, Ready) https://github.com/ember-workbench/ember-lattice/pull/226',
+      '#226 Port the virtualizer test file (Approved, Checks pass, Up to date, Ready) https://github.com/joegaudet/ember-lattice/pull/226',
     )
     // The scope is the name as GitHub writes it. The id is in lower case.
     const chain = stackRecord(derived.stacks[1]!)
@@ -502,7 +502,7 @@ describe('the records of the mirror', () => {
       ],
     })
     expect(wi8.text).toContain('https://linear.app/workbench/issue/LAT-42/port-the-tests')
-    expect(wi8.text).toContain('https://github.com/ember-workbench/ember-lattice/pull/226')
+    expect(wi8.text).toContain('https://github.com/joegaudet/ember-lattice/pull/226')
   })
 
   it('kilnUrl follows the route of the Kiln app, also for a build of a team', () => {
