@@ -1,6 +1,6 @@
 // The loaders: they send the Kiln queries through the HTTP client of a connection.
 //
-// The steps of `loadList` and `loadLinks` follow Kiln (https://github.com/joegaudet/kiln, MIT,
+// The steps of `loadList` and `loadLinks` follow Kiln (https://github.com/ember-workbench/kiln, MIT,
 // Copyright (c) 2026 Joe Gaudet), packages/stacks/src/load.ts and
 // packages/stacks/src/load-links.ts. Changes: `loadList` can read more than one page, and it
 // sends the restack query in parts of 50 pull requests.

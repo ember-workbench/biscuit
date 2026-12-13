@@ -1,7 +1,7 @@
 // The groups of the Kiln list: a GitHub stack, a chain or a tree of branches, or one pull
 // request. With the four signals of each pull request, and the merge line of each group.
 //
-// Ported from Kiln (https://github.com/joegaudet/kiln, MIT, Copyright (c) 2026 Joe Gaudet),
+// Ported from Kiln (https://github.com/ember-workbench/kiln, MIT, Copyright (c) 2026 Joe Gaudet),
 // commit 2c7522b8ea9f12ee60bbe781a57e30ac74998810:
 // - packages/stacks/src/groups.ts (`groupPullRequests`)
 // - packages/stacks/src/signals.ts (`signalsOf`, `isGreen`)

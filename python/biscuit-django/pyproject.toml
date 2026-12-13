@@ -13,9 +13,9 @@ classifiers = ["Framework :: Django", "Typing :: Typed"]
 
 [project.urls]
 Homepage = "https://ember-workbench.dev/biscuit/"
-Source = "https://github.com/joegaudet/biscuit/tree/main/python/biscuit-django"
-Issues = "https://github.com/joegaudet/biscuit/issues"
-Changelog = "https://github.com/joegaudet/biscuit/blob/main/python/biscuit-django/CHANGELOG.md"
+Source = "https://github.com/ember-workbench/biscuit/tree/main/python/biscuit-django"
+Issues = "https://github.com/ember-workbench/biscuit/issues"
+Changelog = "https://github.com/ember-workbench/biscuit/blob/main/python/biscuit-django/CHANGELOG.md"
 
 [build-system]
 requires = ["hatchling>=1.27"]

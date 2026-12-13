@@ -4,9 +4,9 @@
   "logo": "logo.svg",
   "links": [
     ["Guide", "guide/"],
-    ["GitHub", "https://github.com/joegaudet/biscuit"],
+    ["GitHub", "https://github.com/ember-workbench/biscuit"],
     ["llms.txt", "llms.txt"],
-    ["Contributing", "https://github.com/joegaudet/biscuit/blob/main/CONTRIBUTING.md"]
+    ["Contributing", "https://github.com/ember-workbench/biscuit/blob/main/CONTRIBUTING.md"]
   ],
   "targets": [{ "type": "html", "root": "docs/site", "pages": ["index.html"] }]
 }

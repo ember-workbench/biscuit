@@ -13,9 +13,9 @@ Gem::Specification.new do |spec|
   spec.license = "MIT"
   spec.required_ruby_version = ">= 3.3"
 
-  spec.metadata["source_code_uri"] = "https://github.com/joegaudet/biscuit/tree/main/ruby/biscuit-ts-rails"
-  spec.metadata["bug_tracker_uri"] = "https://github.com/joegaudet/biscuit/issues"
-  spec.metadata["changelog_uri"] = "https://github.com/joegaudet/biscuit/blob/main/ruby/biscuit-ts-rails/CHANGELOG.md"
+  spec.metadata["source_code_uri"] = "https://github.com/ember-workbench/biscuit/tree/main/ruby/biscuit-ts-rails"
+  spec.metadata["bug_tracker_uri"] = "https://github.com/ember-workbench/biscuit/issues"
+  spec.metadata["changelog_uri"] = "https://github.com/ember-workbench/biscuit/blob/main/ruby/biscuit-ts-rails/CHANGELOG.md"
   spec.metadata["rubygems_mfa_required"] = "true"
 
   spec.files = Dir["lib/**/*.rb", "sig/**/*.rbs", "LICENSE", "README.md", "CHANGELOG.md"]

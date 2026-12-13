@@ -1,5 +1,5 @@
 // The test cases of Kiln for links.json and the links of a pull request. Copied from
-// https://github.com/joegaudet/kiln (MIT), commit 2c7522b8ea9f12ee60bbe781a57e30ac74998810:
+// https://github.com/ember-workbench/kiln (MIT), commit 2c7522b8ea9f12ee60bbe781a57e30ac74998810:
 // packages/stacks/tests/links.test.ts. Changes: the enum members are their string values, and
 // the cases of `linksMarkdown` are left out (not ported).
 import { describe, expect, it } from 'vitest'
@@ -281,7 +281,7 @@ describe('prLinks: the chips and the gap mark of a pull request (Kiln: links.tes
       'https://linear.app/workbench/issue/LAT-42/port-the-tests',
     )
     expect(prLinks(p226({ body: 'Fixes #12' }), plain, keys)!.issue!.url).toBe(
-      'https://github.com/joegaudet/ember-lattice/issues/12',
+      'https://github.com/ember-workbench/ember-lattice/issues/12',
     )
     expect(prLinks(p226({ body: 'Fixes LAT-99' }), plain, keys)!.issue!.url).toBeNull()
   })

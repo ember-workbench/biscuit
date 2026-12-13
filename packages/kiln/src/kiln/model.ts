@@ -1,6 +1,6 @@
 // The pull request of the Kiln list, and the reader of one node of the list query.
 //
-// Ported from Kiln (https://github.com/joegaudet/kiln, MIT, Copyright (c) 2026 Joe Gaudet),
+// Ported from Kiln (https://github.com/ember-workbench/kiln, MIT, Copyright (c) 2026 Joe Gaudet),
 // commit 2c7522b8ea9f12ee60bbe781a57e30ac74998810:
 // - packages/stacks/src/model.ts (`PullRequest`)
 // - packages/stacks/src/from-github.ts (`fromListNodes`, `toPullRequest`)

@@ -1,5 +1,5 @@
 // The test cases of Kiln for its queries and its loaders. Copied from
-// https://github.com/joegaudet/kiln (MIT), commit 2c7522b8ea9f12ee60bbe781a57e30ac74998810:
+// https://github.com/ember-workbench/kiln (MIT), commit 2c7522b8ea9f12ee60bbe781a57e30ac74998810:
 // packages/github/tests/queries.test.ts, packages/stacks/tests/load.test.ts and
 // packages/stacks/tests/load-links.test.ts. Kiln also checks each query against the GitHub
 // schema of @octokit/graphql-schema. This package has no GitHub GraphQL schema, so
