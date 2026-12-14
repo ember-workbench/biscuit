@@ -1,4 +1,4 @@
-// Fixtures copied from the test suite of Kiln (https://github.com/ember-workbench/kiln, MIT,
+// Fixtures copied from the test suite of Kiln (https://github.com/joegaudet/kiln, MIT,
 // Copyright (c) 2026 Joe Gaudet), commit 2c7522b8ea9f12ee60bbe781a57e30ac74998810:
 // - `pr`, `stack12`: packages/stacks/tests/fixtures.ts
 // - `listNode`, `stack12Nodes`, `listData`, `restackData`, `latticeLinks`, `latticeTree`,
@@ -12,14 +12,14 @@ import type { ListNode, PullRequest } from '../src/index.js'
 
 let next = 1
 
-/** A green pull request of ember-workbench/ember-lattice, with the fields that a test changes. */
+/** A green pull request of joegaudet/ember-lattice, with the fields that a test changes. */
 export function pr(fields: Partial<PullRequest> & { number: number }): PullRequest {
   return {
     id: `PR_${next++}`,
-    repo: 'ember-workbench/ember-lattice',
+    repo: 'joegaudet/ember-lattice',
     title: `Change ${fields.number}`,
     body: '',
-    url: `https://github.com/ember-workbench/ember-lattice/pull/${fields.number}`,
+    url: `https://github.com/joegaudet/ember-lattice/pull/${fields.number}`,
     author: 'joegaudet',
     isDraft: false,
     base: 'main',
@@ -53,9 +53,9 @@ export type NodeFields = Partial<Writable<ListNode>> & { number: number }
 
 let nextId = 1
 
-/** An open, green pull request of ember-workbench/ember-lattice, with the fields that a test changes. */
+/** An open, green pull request of joegaudet/ember-lattice, with the fields that a test changes. */
 export function listNode(fields: NodeFields): ListNode {
-  const repo = fields.repository?.nameWithOwner ?? 'ember-workbench/ember-lattice'
+  const repo = fields.repository?.nameWithOwner ?? 'joegaudet/ember-lattice'
   return {
     id: `PR_kwDO${nextId++}`,
     title: `Change ${fields.number}`,
@@ -177,7 +177,7 @@ export const ADR = 'adr/0003-port-tests-first'
 export const PRD_URL = 'https://claude.ai/artifact/LatticePlan'
 
 /**
- * links.json of ember-workbench/ember-lattice, as skillsaw tree build writes it (version 1): LAT-41
+ * links.json of joegaudet/ember-lattice, as skillsaw tree build writes it (version 1): LAT-41
  * and LAT-42 are WI-7 and WI-8 of the Lattice plan, and DEC-2 of WI-8 has ADR-0003.
  */
 export function latticeLinks() {
@@ -244,7 +244,7 @@ export const LATTICE_CONFIG = JSON.stringify({
   tracker: { pagesUrl: 'https://ember-workbench.dev/ember-lattice/' },
 })
 
-/** The files of the knowledge base of ember-workbench/ember-lattice, by path. */
+/** The files of the knowledge base of joegaudet/ember-lattice, by path. */
 export function latticeDocs(): Record<string, string> {
   return {
     '.skillsaw/config.json': LATTICE_CONFIG,
@@ -263,7 +263,7 @@ export function linksData(
   repos: Record<string, Record<string, string>> = {},
 ): Record<string, unknown> {
   const files: Record<string, Record<string, string>> = {
-    'ember-workbench/ember-lattice': latticeDocs(),
+    'joegaudet/ember-lattice': latticeDocs(),
     ...repos,
   }
   const data: Record<string, unknown> = {

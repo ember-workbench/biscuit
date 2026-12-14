@@ -96,13 +96,13 @@ describe('kiln.stacks.list', () => {
     expect(out.login).toBe('joegaudet')
     expect(out.more).toBe(false)
     expect(out.stacks.map(stack => [stack.id, stack.kind, stack.label])).toEqual([
-      ['ember-workbench/ember-lattice#stack-12', 'stack', 'Stack #12'],
-      ['ember-workbench/harnessed#10', 'chain', 'Branch chain'],
-      ['ember-workbench/ember-lattice#7', 'single', '#7'],
+      ['joegaudet/ember-lattice#stack-12', 'stack', 'Stack #12'],
+      ['joegaudet/harnessed#10', 'chain', 'Branch chain'],
+      ['joegaudet/ember-lattice#7', 'single', '#7'],
     ])
     const [stack] = out.stacks
     expect(stack).toMatchObject({
-      repo: 'ember-workbench/ember-lattice',
+      repo: 'joegaudet/ember-lattice',
       base: 'main',
       size: 4,
       mergeLine: 224,
@@ -121,11 +121,10 @@ describe('kiln.stacks.list', () => {
     })
     expect(stack!.pullRequests.map(pr => pr.number)).toEqual([231, 229, 226, 224])
     expect(stack!.pullRequests[2]).toMatchObject({
-      ref: { connector: 'github', type: 'pull_request', id: 'ember-workbench/ember-lattice#226' },
+      ref: { connector: 'github', type: 'pull_request', id: 'joegaudet/ember-lattice#226' },
       title: 'Port the virtualizer test file',
-      url: 'https://github.com/ember-workbench/ember-lattice/pull/226',
-      kilnUrl:
-        'https://ember-workbench.dev/kiln/app/#/pr/ember-workbench/ember-lattice/226/conversation',
+      url: 'https://github.com/joegaudet/ember-lattice/pull/226',
+      kilnUrl: 'https://ember-workbench.dev/kiln/app/#/pr/joegaudet/ember-lattice/226/conversation',
       head: 'virtual/port-tests',
       base: 'virtual/package',
       reviewDecision: 'APPROVED',
@@ -196,7 +195,7 @@ describe('kiln.stacks.get', () => {
     })
 
     expect(out.list).toBe('created')
-    expect(out.stack.id).toBe('ember-workbench/ember-lattice#stack-12')
+    expect(out.stack.id).toBe('joegaudet/ember-lattice#stack-12')
     expect(out.stack.pullRequests).toHaveLength(4)
   })
 
@@ -204,7 +203,7 @@ describe('kiln.stacks.get', () => {
     const h = await start({ created: [listNode({ number: 7 })], reviewRequests: stack12Nodes() })
 
     const out = await h.run<{ stack: StackView; list: string }>('kiln.stacks.get', {
-      repo: 'ember-workbench/ember-lattice',
+      repo: 'joegaudet/ember-lattice',
       number: 224,
       links: true,
     })
@@ -221,7 +220,7 @@ describe('kiln.stacks.get', () => {
     const h = await start({ created: stack12Nodes() })
 
     await expect(
-      h.run('kiln.stacks.get', { repo: 'ember-workbench/ember-lattice', number: 999 }),
+      h.run('kiln.stacks.get', { repo: 'joegaudet/ember-lattice', number: 999 }),
     ).rejects.toSatisfy(error => isBiscuitError(error, 'NOT_FOUND'))
   })
 })
@@ -229,12 +228,12 @@ describe('kiln.stacks.get', () => {
 describe('kiln.pullRequests.get', () => {
   it('gives the frame of a pull request: the rail, the commits, the threads and the files', async () => {
     const h = await start({
-      pulls: { 'ember-workbench/ember-lattice#226': prNode226() },
+      pulls: { 'joegaudet/ember-lattice#226': prNode226() },
       behindBy: { 'virtual/port-tests': 2 },
     })
 
     const frame = await h.run<Record<string, unknown>>('kiln.pullRequests.get', {
-      repo: 'ember-workbench/ember-lattice',
+      repo: 'joegaudet/ember-lattice',
       number: 226,
     })
 
@@ -252,8 +251,7 @@ describe('kiln.pullRequests.get', () => {
       counts: { commits: 2, checks: 2, threads: 2, files: 2 },
       // The context with an unknown `__typename` is left out and counted.
       unreadable: 1,
-      kilnUrl:
-        'https://ember-workbench.dev/kiln/app/#/pr/ember-workbench/ember-lattice/226/conversation',
+      kilnUrl: 'https://ember-workbench.dev/kiln/app/#/pr/joegaudet/ember-lattice/226/conversation',
       rateLimit: { cost: 1, remaining: 4989 },
     })
     expect((frame['rail'] as { number: number }[]).map(entry => entry.number)).toEqual([
@@ -275,7 +273,7 @@ describe('kiln.pullRequests.get', () => {
         name: 'test / unit (node 24)',
         status: 'COMPLETED',
         conclusion: 'SUCCESS',
-        url: 'https://github.com/ember-workbench/ember-lattice/actions/runs/7001/job/9226',
+        url: 'https://github.com/joegaudet/ember-lattice/actions/runs/7001/job/9226',
         workflow: 'CI',
       },
       {
@@ -330,7 +328,7 @@ describe('kiln.pullRequests.get', () => {
   it('answers NOT_FOUND when GitHub gives no pull request', async () => {
     const h = await start({})
     await expect(
-      h.run('kiln.pullRequests.get', { repo: 'ember-workbench/ember-lattice', number: 1 }),
+      h.run('kiln.pullRequests.get', { repo: 'joegaudet/ember-lattice', number: 1 }),
     ).rejects.toSatisfy(error => isBiscuitError(error, 'NOT_FOUND'))
   })
 
@@ -355,12 +353,12 @@ describe('kiln.links.get and kiln.links.forPullRequest', () => {
     const h = await start({})
 
     const out = await h.run<Record<string, unknown>>('kiln.links.get', {
-      repo: 'ember-workbench/ember-lattice',
+      repo: 'joegaudet/ember-lattice',
     })
 
     const file = latticeLinks()
     expect(out).toEqual({
-      repo: 'ember-workbench/ember-lattice',
+      repo: 'joegaudet/ember-lattice',
       state: 'ok',
       folder: 'docs',
       version: 1,
@@ -390,17 +388,17 @@ describe('kiln.links.get and kiln.links.forPullRequest', () => {
   })
 
   it('gives the plan items of a pull request', async () => {
-    const h = await start({ pulls: { 'ember-workbench/ember-lattice#226': prNode226() } })
+    const h = await start({ pulls: { 'joegaudet/ember-lattice#226': prNode226() } })
 
     const out = await h.run<Record<string, unknown>>('kiln.links.forPullRequest', {
-      repo: 'ember-workbench/ember-lattice',
+      repo: 'joegaudet/ember-lattice',
       number: 226,
     })
 
     expect(out['pullRequest']).toMatchObject({
-      repo: 'ember-workbench/ember-lattice',
+      repo: 'joegaudet/ember-lattice',
       number: 226,
-      url: 'https://github.com/ember-workbench/ember-lattice/pull/226',
+      url: 'https://github.com/joegaudet/ember-lattice/pull/226',
     })
     expect(out['links']).toMatchObject({
       gap: null,
@@ -436,19 +434,19 @@ describe('the records of the mirror', () => {
     expect(record).toMatchObject({
       connector: 'kiln',
       type: 'stack',
-      id: 'ember-workbench/ember-lattice#stack-12',
-      title: 'Stack #12 of ember-workbench/ember-lattice (#231, #229, #226, #224)',
-      scope: 'ember-workbench/ember-lattice',
+      id: 'joegaudet/ember-lattice#stack-12',
+      title: 'Stack #12 of joegaudet/ember-lattice (#231, #229, #226, #224)',
+      scope: 'joegaudet/ember-lattice',
       updatedAt: '2026-12-04T10:00:00.000Z',
     })
     expect(record.url).toBeUndefined()
     expect(record.shared).toBeUndefined()
     expect(record.text).toContain(
-      '#226 Port the virtualizer test file (Approved, Checks pass, Up to date, Ready) https://github.com/ember-workbench/ember-lattice/pull/226',
+      '#226 Port the virtualizer test file (Approved, Checks pass, Up to date, Ready) https://github.com/joegaudet/ember-lattice/pull/226',
     )
     // The scope is the name as GitHub writes it. The id is in lower case.
     const chain = stackRecord(derived.stacks[1]!)
-    expect([chain.id, chain.scope]).toEqual(['ember-workbench/harnessed#10', 'joegaudet/Harnessed'])
+    expect([chain.id, chain.scope]).toEqual(['joegaudet/harnessed#10', 'joegaudet/Harnessed'])
   })
 
   it('the refs of a stack are the record ids of the GitHub connector', async () => {
@@ -473,8 +471,8 @@ describe('the records of the mirror', () => {
     const records = links.map(linkRecord)
 
     expect(records.map(record => record.id)).toEqual([
-      `ember-workbench/ember-lattice:${PRD}#WI-7`,
-      `ember-workbench/ember-lattice:${PRD}#WI-8`,
+      `joegaudet/ember-lattice:${PRD}#WI-7`,
+      `joegaudet/ember-lattice:${PRD}#WI-8`,
     ])
     const wi8: MirrorRecord = records[1]!
     expect(recordProblems(wi8, kiln)).toEqual([])
@@ -482,12 +480,12 @@ describe('the records of the mirror', () => {
       type: 'link',
       title: 'WI-8 Port the virtualizer tests',
       url: `${PRD_URL}#WI-8`,
-      scope: 'ember-workbench/ember-lattice',
+      scope: 'joegaudet/ember-lattice',
     })
     expect(wi8.shared).toBeUndefined()
     expect(wi8.updatedAt).toBeUndefined()
     expect(wi8.data).toMatchObject({
-      repo: 'ember-workbench/ember-lattice',
+      repo: 'joegaudet/ember-lattice',
       key: `${PRD}#WI-8`,
       item: 'WI-8',
       title: 'Port the virtualizer tests',
@@ -499,12 +497,12 @@ describe('the records of the mirror', () => {
       prd: { key: PRD, title: 'Lattice plan', url: PRD_URL },
       issues: ['LAT-42'],
       pullRequests: [
-        { number: 229, issue: 'LAT-42', ref: pullRef('ember-workbench/ember-lattice', 229) },
-        { number: 226, issue: 'LAT-42', ref: pullRef('ember-workbench/ember-lattice', 226) },
+        { number: 229, issue: 'LAT-42', ref: pullRef('joegaudet/ember-lattice', 229) },
+        { number: 226, issue: 'LAT-42', ref: pullRef('joegaudet/ember-lattice', 226) },
       ],
     })
     expect(wi8.text).toContain('https://linear.app/workbench/issue/LAT-42/port-the-tests')
-    expect(wi8.text).toContain('https://github.com/ember-workbench/ember-lattice/pull/226')
+    expect(wi8.text).toContain('https://github.com/joegaudet/ember-lattice/pull/226')
   })
 
   it('kilnUrl follows the route of the Kiln app, also for a build of a team', () => {
@@ -522,11 +520,11 @@ describe('sync', () => {
 
     expect(run.done).toBe(true)
     expect(run.records.map(record => record.id)).toEqual([
-      'ember-workbench/ember-lattice#stack-12',
-      'ember-workbench/harnessed#10',
+      'joegaudet/ember-lattice#stack-12',
+      'joegaudet/harnessed#10',
     ])
     expect(JSON.parse(run.pages.at(-1)!.nextPoll!)).toEqual({
-      ids: ['ember-workbench/ember-lattice#stack-12', 'ember-workbench/harnessed#10'],
+      ids: ['joegaudet/ember-lattice#stack-12', 'joegaudet/harnessed#10'],
     })
     const page = await h.biscuit.query({ connectors: ['kiln'], type: 'stack' }, h.caller)
     expect(page.records).toHaveLength(2)
@@ -547,21 +545,13 @@ describe('sync', () => {
 
     expect(next.done).toBe(true)
     expect(next.changes).toEqual([
-      {
-        op: 'upsert',
-        record: expect.objectContaining({ id: 'ember-workbench/ember-lattice#stack-12' }),
-      },
-      {
-        op: 'delete',
-        ref: { connector: 'kiln', type: 'stack', id: 'ember-workbench/harnessed#10' },
-      },
+      { op: 'upsert', record: expect.objectContaining({ id: 'joegaudet/ember-lattice#stack-12' }) },
+      { op: 'delete', ref: { connector: 'kiln', type: 'stack', id: 'joegaudet/harnessed#10' } },
     ])
-    expect(JSON.parse(next.nextPoll!)).toEqual({ ids: ['ember-workbench/ember-lattice#stack-12'] })
+    expect(JSON.parse(next.nextPoll!)).toEqual({ ids: ['joegaudet/ember-lattice#stack-12'] })
     await h.biscuit.apply(h.connection, next.changes)
     const page = await h.biscuit.query({ connectors: ['kiln'], type: 'stack' }, h.caller)
-    expect(page.records.map(record => record.id)).toEqual([
-      'ember-workbench/ember-lattice#stack-12',
-    ])
+    expect(page.records.map(record => record.id)).toEqual(['joegaudet/ember-lattice#stack-12'])
     expect((page.records[0]!.data as unknown as StackView).pullRequests).toHaveLength(3)
   })
 
@@ -575,7 +565,7 @@ describe('sync', () => {
     const next = await kiln.sync![0]!.pull(h.context(), first.pages.at(-1)!.nextPoll)
 
     expect(next.changes.filter(change => change.op === 'delete')).toEqual([])
-    expect(JSON.parse(next.nextPoll!).ids).toContain('ember-workbench/harnessed#10')
+    expect(JSON.parse(next.nextPoll!).ids).toContain('joegaudet/harnessed#10')
   })
 
   it('stacks: a stack of two lists is one record, and a cursor that is not JSON is no cursor', async () => {
@@ -587,8 +577,8 @@ describe('sync', () => {
     const page = await kiln.sync![0]!.pull(h.context(), 'not json')
 
     expect(page.changes.map(change => change.op === 'upsert' && change.record.id)).toEqual([
-      'ember-workbench/ember-lattice#stack-12',
-      'ember-workbench/harnessed#10',
+      'joegaudet/ember-lattice#stack-12',
+      'joegaudet/harnessed#10',
     ])
     expect(callsOf(h.service).map(call => call.operation)).toEqual([
       'KilnList',
@@ -599,13 +589,13 @@ describe('sync', () => {
   })
 
   it('links: writes the plan items, with no restack query, and links them to GitHub', async () => {
-    const h = await start({ created: mixedNodes() }, { repos: ['ember-workbench/meridian', 'bad'] })
+    const h = await start({ created: mixedNodes() }, { repos: ['joegaudet/meridian', 'bad'] })
 
     const run = await h.sync('links')
 
     expect(run.records.map(record => record.id)).toEqual([
-      `ember-workbench/ember-lattice:${PRD}#WI-7`,
-      `ember-workbench/ember-lattice:${PRD}#WI-8`,
+      `joegaudet/ember-lattice:${PRD}#WI-7`,
+      `joegaudet/ember-lattice:${PRD}#WI-8`,
     ])
     const calls = callsOf(h.service)
     expect(calls.map(call => call.operation)).toEqual(['KilnList', 'KilnLinks'])
@@ -624,7 +614,7 @@ describe('sync', () => {
     const first = await h.sync('links')
     const links = kiln.sync![1]!
 
-    world.files = { 'ember-workbench/ember-lattice': { 'docs/links.json': '{' } }
+    world.files = { 'joegaudet/ember-lattice': { 'docs/links.json': '{' } }
     const failed = await links.pull(h.context(), first.pages.at(-1)!.nextPoll)
     expect(failed.changes).toEqual([])
     expect(JSON.parse(failed.nextPoll!).ids).toHaveLength(2)
@@ -632,12 +622,12 @@ describe('sync', () => {
     const file = latticeLinks()
     const items: Record<string, unknown> = file.items
     delete items[`${PRD}#WI-7`]
-    world.files = { 'ember-workbench/ember-lattice': { 'docs/links.json': JSON.stringify(file) } }
+    world.files = { 'joegaudet/ember-lattice': { 'docs/links.json': JSON.stringify(file) } }
     const next = await links.pull(h.context(), failed.nextPoll)
     expect(next.changes.map(change => change.op)).toEqual(['upsert', 'delete'])
     expect(next.changes[1]).toEqual({
       op: 'delete',
-      ref: { connector: 'kiln', type: 'link', id: `ember-workbench/ember-lattice:${PRD}#WI-7` },
+      ref: { connector: 'kiln', type: 'link', id: `joegaudet/ember-lattice:${PRD}#WI-7` },
     })
   })
 
@@ -648,13 +638,13 @@ describe('sync', () => {
     const stack = await stacks!.fetch!(h.context(), {
       connector: 'kiln',
       type: 'stack',
-      id: 'ember-workbench/harnessed#10',
+      id: 'joegaudet/harnessed#10',
     })
     expect(stack?.title).toBe('Branch chain of joegaudet/Harnessed (#11, #10)')
     const item = await links!.fetch!(h.context(), {
       connector: 'kiln',
       type: 'link',
-      id: `ember-workbench/ember-lattice:${PRD}#WI-8`,
+      id: `joegaudet/ember-lattice:${PRD}#WI-8`,
     })
     expect(item?.title).toBe('WI-8 Port the virtualizer tests')
     expect(
@@ -689,7 +679,7 @@ describe('the link pass, with the GitHub connector in the same runtime', () => {
     const stack = await h.store.links(h.caller.tenant, {
       connector: 'kiln',
       type: 'stack',
-      id: 'ember-workbench/ember-lattice#stack-12',
+      id: 'joegaudet/ember-lattice#stack-12',
     })
     expect(
       stack
@@ -699,7 +689,7 @@ describe('the link pass, with the GitHub connector in the same runtime', () => {
       [224, 226, 229, 231].map(number => [
         'github',
         'pull_request',
-        `ember-workbench/ember-lattice#${number}`,
+        `joegaudet/ember-lattice#${number}`,
         'mentions',
         'url',
       ]),
@@ -707,11 +697,11 @@ describe('the link pass, with the GitHub connector in the same runtime', () => {
     const item = await h.store.links(h.caller.tenant, {
       connector: 'kiln',
       type: 'link',
-      id: `ember-workbench/ember-lattice:${PRD}#WI-8`,
+      id: `joegaudet/ember-lattice:${PRD}#WI-8`,
     })
     expect(item.map(link => `${link.to.connector}:${link.to.id}`).sort()).toEqual([
-      'github:ember-workbench/ember-lattice#226',
-      'github:ember-workbench/ember-lattice#229',
+      'github:joegaudet/ember-lattice#226',
+      'github:joegaudet/ember-lattice#229',
     ])
   })
 })
@@ -726,12 +716,9 @@ describe('references', () => {
     expect(
       resolve(
         'See https://ember-workbench.dev/kiln/app/#/pr/JoeGaudet/ember-lattice/226/files and ' +
-          'https://ember-workbench.dev/kiln/app#/pr/ember-workbench/harnessed/142',
+          'https://ember-workbench.dev/kiln/app#/pr/joegaudet/harnessed/142',
       ),
-    ).toEqual([
-      pullRef('ember-workbench/ember-lattice', 226),
-      pullRef('ember-workbench/harnessed', 142),
-    ])
+    ).toEqual([pullRef('joegaudet/ember-lattice', 226), pullRef('joegaudet/harnessed', 142)])
   })
 
   it('other links are no reference', () => {

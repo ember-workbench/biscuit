@@ -37,10 +37,7 @@ it('a change of a GitHub pull request starts the stacks sync before its next pol
     (await h.biscuit.query({ connectors: ['kiln'], type: 'stack' }, h.caller)).records
       .map(record => record.id)
       .sort()
-  expect(await stacks()).toEqual([
-    'ember-workbench/ember-lattice#stack-12',
-    'ember-workbench/harnessed#10',
-  ])
+  expect(await stacks()).toEqual(['joegaudet/ember-lattice#stack-12', 'joegaudet/harnessed#10'])
 
   // The chain merged. Nothing is due, so the worker reads nothing.
   world.created = stack12Nodes()
@@ -55,7 +52,7 @@ it('a change of a GitHub pull request starts the stacks sync before its next pol
     tenant: h.caller.tenant,
     connection: { ...h.connection, id: 'github-1', connector: 'github' },
     records: [],
-    deleted: [{ connector: 'github', type: 'pull_request', id: 'ember-workbench/harnessed#10' }],
+    deleted: [{ connector: 'github', type: 'pull_request', id: 'joegaudet/harnessed#10' }],
   })
 
   expect(
@@ -63,6 +60,6 @@ it('a change of a GitHub pull request starts the stacks sync before its next pol
       .slice(before)
       .map(call => call.operation),
   ).toEqual(['KilnList', 'KilnRestack'])
-  expect(await stacks()).toEqual(['ember-workbench/ember-lattice#stack-12'])
+  expect(await stacks()).toEqual(['joegaudet/ember-lattice#stack-12'])
   h.verify()
 })

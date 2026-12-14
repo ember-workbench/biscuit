@@ -1,5 +1,5 @@
 // The test cases of Kiln for links.json and the links of a pull request. Copied from
-// https://github.com/ember-workbench/kiln (MIT), commit 2c7522b8ea9f12ee60bbe781a57e30ac74998810:
+// https://github.com/joegaudet/kiln (MIT), commit 2c7522b8ea9f12ee60bbe781a57e30ac74998810:
 // packages/stacks/tests/links.test.ts. Changes: the enum members are their string values, and
 // the cases of `linksMarkdown` are left out (not ported).
 import { describe, expect, it } from 'vitest'
@@ -25,7 +25,7 @@ import {
   stack12,
 } from './kiln-fixtures.js'
 
-/** The links of ember-workbench/ember-lattice: the Lattice plan, published, with LAT as the space. */
+/** The links of joegaudet/ember-lattice: the Lattice plan, published, with LAT as the space. */
 function lattice(file: object = latticeLinks()): RepoLinks {
   return {
     state: 'ok',
@@ -126,7 +126,7 @@ describe('knownKeys (Kiln: links.test.ts)', () => {
           JSON.stringify({
             ...latticeLinks(),
             tracker: { kind: 'jira', space: 'SHOP' },
-            issues: { 'MER-3': [], 'ember-workbench/kiln#4': [], 'https://x.example/7': [] },
+            issues: { 'MER-3': [], 'joegaudet/kiln#4': [], 'https://x.example/7': [] },
           }),
         ),
         tree: null,
@@ -144,7 +144,7 @@ describe('findIssue: the issue ID by the rules of Linear (Kiln: links.test.ts)',
   const keys = new Set(['LAT', 'MER'])
   const find = (fields: { head?: string; title?: string; body?: string }) =>
     findIssue(
-      { repo: 'ember-workbench/ember-lattice', head: 'x', title: 'Change', body: '', ...fields },
+      { repo: 'joegaudet/ember-lattice', head: 'x', title: 'Change', body: '', ...fields },
       keys,
     )
 
@@ -188,24 +188,24 @@ describe('findIssue: the issue ID by the rules of Linear (Kiln: links.test.ts)',
 
   it('reads a GitHub issue after a magic word, in the repo or in another repo', () => {
     expect(find({ body: 'Closes #12' })).toEqual({
-      id: 'ember-workbench/ember-lattice#12',
+      id: 'joegaudet/ember-lattice#12',
       source: 'description',
       quote: 'Closes #12',
     })
-    expect(find({ body: 'Resolves ember-workbench/kiln#3' })!.id).toBe('ember-workbench/kiln#3')
+    expect(find({ body: 'Resolves joegaudet/kiln#3' })!.id).toBe('joegaudet/kiln#3')
     expect(find({ body: 'Step #12 of the guide' })).toBeNull()
   })
 
   // Not from Kiln. With no known key, the pattern of Kiln has two groups, and Kiln reads them
-  // as four: "Closes #12" gives the id "ember-workbench/ember-lattice#undefined". This port reads
+  // as four: "Closes #12" gives the id "joegaudet/ember-lattice#undefined". This port reads
   // the two groups.
   it('reads a GitHub issue with no known key (a fix of this port)', () => {
-    const pull = { repo: 'ember-workbench/ember-lattice', head: 'x', title: 'Change', body: '' }
+    const pull = { repo: 'joegaudet/ember-lattice', head: 'x', title: 'Change', body: '' }
     expect(findIssue({ ...pull, body: 'Closes #12' }, new Set())!.id).toBe(
-      'ember-workbench/ember-lattice#12',
+      'joegaudet/ember-lattice#12',
     )
-    expect(findIssue({ ...pull, body: 'Resolves ember-workbench/kiln#3' }, new Set())!.id).toBe(
-      'ember-workbench/kiln#3',
+    expect(findIssue({ ...pull, body: 'Resolves joegaudet/kiln#3' }, new Set())!.id).toBe(
+      'joegaudet/kiln#3',
     )
   })
 })
@@ -281,7 +281,7 @@ describe('prLinks: the chips and the gap mark of a pull request (Kiln: links.tes
       'https://linear.app/workbench/issue/LAT-42/port-the-tests',
     )
     expect(prLinks(p226({ body: 'Fixes #12' }), plain, keys)!.issue!.url).toBe(
-      'https://github.com/ember-workbench/ember-lattice/issues/12',
+      'https://github.com/joegaudet/ember-lattice/issues/12',
     )
     expect(prLinks(p226({ body: 'Fixes LAT-99' }), plain, keys)!.issue!.url).toBeNull()
   })
