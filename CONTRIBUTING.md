@@ -71,7 +71,7 @@ has the details.
 **A new package** cannot publish through OIDC until its name is on npm: npm sets a trusted
 publisher only for a name that exists. Before the version PR that adds the package merges, claim
 the name from your laptop with `node scripts/release-kit/claim.mjs <name> --yes`. It publishes a
-deprecated 0.0.0 stub with 2FA, and sets `joegaudet/biscuit` / `release.yml` as the trusted
+deprecated 0.0.0 stub with 2FA, and sets `ember-workbench/biscuit` / `release.yml` as the trusted
 publisher. The tag release then publishes the first real version through OIDC.
 
 The version PR is opened by a GitHub App, not `GITHUB_TOKEN`: GitHub runs no workflows for
@@ -92,5 +92,5 @@ Until the App is configured, `release.yml`'s version job is skipped rather than 
 1. Create the `@biscuit-ts` npm org.
 2. Create the release App, install it, and add `RELEASE_APP_CLIENT_ID` / `RELEASE_APP_PRIVATE_KEY`.
 3. Claim each new name with `node scripts/release-kit/claim.mjs <name> --yes`. The script sets
-   `joegaudet/biscuit` / `release.yml` as the trusted publisher.
+   `ember-workbench/biscuit` / `release.yml` as the trusted publisher.
 4. Merge the version PR, then push the tag.

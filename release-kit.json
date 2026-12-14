@@ -1,5 +1,5 @@
 {
-  "repo": "joegaudet/biscuit",
+  "repo": "ember-workbench/biscuit",
   "npm": {
     "packages": "packages/*"
   },
