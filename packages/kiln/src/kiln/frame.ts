@@ -1,6 +1,6 @@
 // The PR frame of Kiln: one pull request, from one answer of the PR query.
 //
-// Ported from Kiln (https://github.com/joegaudet/kiln, MIT, Copyright (c) 2026 Joe Gaudet),
+// Ported from Kiln (https://github.com/ember-workbench/kiln, MIT, Copyright (c) 2026 Joe Gaudet),
 // commit 2c7522b8ea9f12ee60bbe781a57e30ac74998810:
 // - packages/pr/src/model.ts (`fromPrNode`: the header, the rail, the commits, the threads,
 //   the files, the counts)

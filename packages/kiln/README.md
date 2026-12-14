@@ -3,7 +3,7 @@
 **Kiln has no data API today.** So this connector reads GitHub through the model of Kiln:
 stacks of pull requests, and `links.json`. **It has no writes.**
 
-[Kiln](https://github.com/joegaudet/kiln) is a review app for stacks of GitHub pull requests.
+[Kiln](https://github.com/ember-workbench/kiln) is a review app for stacks of GitHub pull requests.
 The desktop app and the PWA call `api.github.com` directly, with the token of a GitHub user.
 The only server of Kiln is an auth worker with three routes. It stores nothing. Kiln has no API
 token of its own and it sends no event. A "Kiln Tracker" server and an MCP endpoint are in the

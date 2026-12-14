@@ -1,6 +1,6 @@
 # @biscuit-ts/lumberyard
 
-The Biscuit connector for [Lumberyard](https://github.com/joegaudet/lumberyard), a knowledge base
+The Biscuit connector for [Lumberyard](https://github.com/ember-workbench/lumberyard), a knowledge base
 with comments and notes.
 
 This connector only reads. Lumberyard gives an agent no way to write today. The section

@@ -88,7 +88,7 @@
     </p>
   </div>
   <p>To try Biscuit today, build it from the repository. You need Node 22.12 or later, and pnpm.</p>
-  <pre tabindex="0"><code class="language-bash">git clone https://github.com/joegaudet/biscuit
+  <pre tabindex="0"><code class="language-bash">git clone https://github.com/ember-workbench/biscuit
 cd biscuit
 pnpm install
 pnpm build

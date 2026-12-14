@@ -2,7 +2,7 @@
 // of Linear, then reads it in `links.json` of the knowledge base of the repo. `skillsaw tree
 // build` writes that file (version 1), next to `tree.json`.
 //
-// Ported from Kiln (https://github.com/joegaudet/kiln, MIT, Copyright (c) 2026 Joe Gaudet),
+// Ported from Kiln (https://github.com/ember-workbench/kiln, MIT, Copyright (c) 2026 Joe Gaudet),
 // commit 2c7522b8ea9f12ee60bbe781a57e30ac74998810:
 // - packages/stacks/src/links.ts (all of it but `linksMarkdown`)
 // - packages/stacks/src/load-links.ts (`fromFiles`, here `repoLinksFromFiles`)

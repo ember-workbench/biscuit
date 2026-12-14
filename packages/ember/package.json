@@ -14,11 +14,11 @@
   "author": "Joe Gaudet joe@joegaudet.com",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/joegaudet/biscuit.git",
+    "url": "git+https://github.com/ember-workbench/biscuit.git",
     "directory": "packages/ember"
   },
   "homepage": "https://ember-workbench.dev/biscuit/",
-  "bugs": "https://github.com/joegaudet/biscuit/issues",
+  "bugs": "https://github.com/ember-workbench/biscuit/issues",
   "exports": {
     ".": {
       "types": "./declarations/index.d.ts",
