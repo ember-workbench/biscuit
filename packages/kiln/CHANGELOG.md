@@ -1,5 +1,12 @@
 # @biscuit-ts/kiln
 
+## 0.2.0
+
+### Patch Changes
+
+- @biscuit-ts/core@0.2.0
+  - @biscuit-ts/github@0.2.0
+
 ## 0.1.0
 
 ### Minor Changes

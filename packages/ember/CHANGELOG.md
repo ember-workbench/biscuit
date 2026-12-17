@@ -1,5 +1,13 @@
 # @biscuit-ts/ember
 
+## 0.2.0
+
+### Patch Changes
+
+- @biscuit-ts/core@0.2.0
+  - @biscuit-ts/server@0.2.0
+  - @biscuit-ts/worker@0.2.0
+
 ## 0.1.0
 
 ### Minor Changes
