@@ -1,5 +1,12 @@
 # @biscuit-ts/mcp
 
+## 0.2.0
+
+### Patch Changes
+
+- @biscuit-ts/core@0.2.0
+  - @biscuit-ts/tools@0.2.0
+
 ## 0.1.0
 
 ### Minor Changes

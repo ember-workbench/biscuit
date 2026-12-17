@@ -1,5 +1,11 @@
 # @biscuit-ts/benchdog
 
+## 0.2.0
+
+### Patch Changes
+
+- @biscuit-ts/core@0.2.0
+
 ## 0.1.0
 
 ### Minor Changes

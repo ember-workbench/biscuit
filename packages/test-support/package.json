@@ -1,6 +1,6 @@
 {
   "name": "@biscuit-ts/test-support",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Fake servers, fixtures and the conformance suite for Biscuit connectors.",
   "keywords": [
     "biscuit",
