@@ -15,7 +15,7 @@ keeps a linked, searchable copy of the data. An Ember app gets typed records, li
 - **Why not Composio, Nango, Airbyte or plain MCP servers.** Biscuit gives typed, Ember-native data.
   It runs in the host app's stack with the host app's database. It keeps a mirror with links
   across services. It pairs each type with generated UI for agents.
-- **Name.** A biscuit is a small wafer that aligns and joins two boards. Repo: `joegaudet/biscuit`
+- **Name.** A biscuit is a small wafer that aligns and joins two boards. Repo: `ember-workbench/biscuit`
   (new, public, MIT). npm scope: `@biscuit-ts/*`. Site: https://ember-workbench.dev/biscuit/.
 - **Method.** The family method: pnpm monorepo, v2 addons, strict TypeScript and Glint, `.gts`, a
   harness class for each component, a hand-written Ember guide with tested examples, a marketing site that
@@ -342,7 +342,7 @@ Phase 0 is spikes. Each later phase ends with green CI on the stacked PR.
 - OQ-4 How much does the backfill take: all history, or a window (for example 90 days of Slack)?
 - OQ-5 Does the Slack connector use one Slack app that the host app registers, and the same for
   the GitHub App? This plan assumes yes: the host app registers its own apps.
-- OQ-6 Who creates the `joegaudet/biscuit` repo and the `@biscuit-ts` npm org? The agent could do
+- OQ-6 Who creates the `ember-workbench/biscuit` repo and the `@biscuit-ts` npm org? The agent could do
   neither in the planning session.
 
 ## Interview record
@@ -442,7 +442,7 @@ These answers close open questions. Where an answer and an older section differ,
   stays in Future work.
 - ANS-6 Kiln issues. Kiln gets its own data API for issues first, in the Kiln repo. Then the
   Kiln connector reads and creates issues through that API, as `write` actions.
-- ANS-7 (OQ-6) The repo `joegaudet/biscuit` exists. The npm org `biscuit-ts` comes with the
+- ANS-7 (OQ-6) The repo `ember-workbench/biscuit` exists. The npm org `biscuit-ts` comes with the
   first release.
 
 New work items from the answers:
