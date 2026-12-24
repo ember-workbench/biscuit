@@ -129,6 +129,18 @@ describe('the rooms of a delete', () => {
     expect(take()).toEqual(['-r1 x/1', '-r2 x/1'])
   })
 
+  it('forgets a record after its delete', () => {
+    const { change, take } = setup({
+      room: () => 'r1',
+      resource: item => ({ type: 'x', id: item.id }),
+    })
+    change({ records: [record('1')] })
+    change({ deleted: [ref('1')] })
+    take()
+    change({ deleted: [ref('1')] })
+    expect(take()).toContain('-r1 biscuit-acme-issue/1')
+  })
+
   it('forgets the oldest record first', () => {
     const { change, take } = setup({ remember: 1, room: item => `r${item.id}` })
     change({ records: [record('1'), record('2')] })
@@ -176,6 +188,12 @@ describe('one send', () => {
       change({ records })
       expect(take(), JSON.stringify(options)).toEqual(batches.map(batch => `+${to} ${batch}`))
     }
+  })
+
+  it('counts the size again for each batch', () => {
+    const { change, take } = setup({ ...plain, maxBatchBytes: 42 })
+    change({ records: ['1', '2', '3', '4'].map(id => record(id)) })
+    expect(take()).toEqual([`+${to} x/1,x/2`, `+${to} x/3,x/4`])
   })
 
   it('sends each resource alone after a batch that Dovetail refuses', () => {
