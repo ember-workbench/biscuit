@@ -58,7 +58,8 @@ export function sanitizeOutput(value: unknown, redact = true): unknown {
     if (item instanceof ArrayBuffer || ArrayBuffer.isView(item)) {
       return `[binary data, ${item.byteLength} bytes]`
     }
-    if (item instanceof Date) return item.toISOString()
+    // `toJSON` gives null for a date that is not valid. `toISOString` throws.
+    if (item instanceof Date) return item.toJSON()
     if (parents.has(item)) return '[circular]'
     parents.add(item)
     const out = is.array(item) ? item.map(walk) : walkFields(item)

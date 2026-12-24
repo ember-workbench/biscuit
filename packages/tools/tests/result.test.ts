@@ -17,4 +17,11 @@ describe('sanitizeOutput', () => {
     loop['list'] = [loop]
     expect(sanitizeOutput(loop)).toEqual({ name: 'loop', self: '[circular]', list: ['[circular]'] })
   })
+
+  it('gives null for a date that is not valid, as JSON does', () => {
+    expect(sanitizeOutput([new Date(0), new Date(Number.NaN)])).toEqual([
+      '1970-01-01T00:00:00.000Z',
+      null,
+    ])
+  })
 })
