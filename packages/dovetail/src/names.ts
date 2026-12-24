@@ -95,6 +95,12 @@ function decodePart(part: string): string | undefined {
   }
 }
 
+function scopePart(scope: string | undefined): string {
+  if (scope === undefined || scope === '') return ALL_SCOPES
+  // A scope with the name "all" must not be the room of the records with no scope.
+  return scope === ALL_SCOPES ? '%61ll' : encodePart(scope)
+}
+
 /**
  * The room of a tenant, a connector and a scope: `biscuit/<tenant>/<connector>:<scope>`.
  * With no scope the last part is `all`. Each part is URL-encoded.
@@ -103,14 +109,7 @@ export function roomName(tenant: string, connector: string, scope?: string): str
   if (tenant === '' || connector === '') {
     throw new Error('A Biscuit room needs a tenant and a connector.')
   }
-  const last =
-    scope === undefined || scope === ''
-      ? ALL_SCOPES
-      : // A scope with the name "all" must not be the room of the records with no scope.
-        scope === ALL_SCOPES
-        ? '%61ll'
-        : encodePart(scope)
-  return `${ROOM_PREFIX}${encodePart(tenant)}/${encodePart(connector)}:${last}`
+  return `${ROOM_PREFIX}${encodePart(tenant)}/${encodePart(connector)}:${scopePart(scope)}`
 }
 
 export function isBiscuitRoom(room: string): boolean {
@@ -122,15 +121,10 @@ export function parseRoomName(room: string): RoomParts | undefined {
   if (!isBiscuitRoom(room)) return undefined
   const match = /^([^/:]+)\/([^/:]+):([^/:]+)$/.exec(room.slice(ROOM_PREFIX.length))
   if (!match) return undefined
-  const tenant = decodePart(match[1] ?? '')
-  const connector = decodePart(match[2] ?? '')
-  if (tenant === undefined || tenant === '' || connector === undefined || connector === '') {
-    return undefined
-  }
+  const [tenant, connector, scope] = match.slice(1).map(part => decodePart(part))
+  if (tenant === undefined || connector === undefined) return undefined
   if (match[3] === ALL_SCOPES) return { tenant, connector }
-  const scope = decodePart(match[3] ?? '')
-  if (scope === undefined || scope === '') return undefined
-  return { tenant, connector, scope }
+  return scope === undefined ? undefined : { tenant, connector, scope }
 }
 
 /** Lower case words with `-` between them: `pull_request` and `pullRequest` give `pull-request`. */

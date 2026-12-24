@@ -71,7 +71,7 @@ describe('a resource that is not JSON', () => {
       resource: item => ({
         type: 'x',
         id: item.id,
-        attributes: item.id === '2' ? { big: 1n as unknown as number } : {},
+        attributes: { value: (item.id === '2' ? 1n : 1) as number },
       }),
     })
     change({ records: [record('1'), record('2'), record('3')] })
