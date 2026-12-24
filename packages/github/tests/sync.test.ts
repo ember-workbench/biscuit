@@ -226,18 +226,18 @@ describe('sync: issues and pull requests', () => {
     expect(h.service.requestsTo('GET', PULLS)).toHaveLength(1)
   })
 
-  it('skips a repository with issues turned off (410) or gone (404)', async () => {
-    for (const status of [410, 404]) {
-      const h = await start({
-        routes: service =>
-          service.on('GET', ISSUES, request =>
-            request.params['repo'] === 'Hello-World' ? reply({ message: 'Gone' }, { status }) : [],
-          ),
-      })
-      const run = await h.sync('issues')
-      expect(run).toMatchObject({ done: true, changes: [] })
-      expect(h.service.requestsTo('GET', ISSUES)).toHaveLength(2)
-    }
+  it('skips a repository that is gone (404)', async () => {
+    const h = await start({
+      routes: service =>
+        service.on('GET', ISSUES, request =>
+          request.params['repo'] === 'Hello-World'
+            ? reply({ message: 'Not Found' }, { status: 404 })
+            : [],
+        ),
+    })
+    const run = await h.sync('issues')
+    expect(run).toMatchObject({ done: true, changes: [] })
+    expect(h.service.requestsTo('GET', ISSUES)).toHaveLength(2)
   })
 
   it('reads one issue and one pull request again', async () => {

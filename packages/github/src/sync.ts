@@ -216,7 +216,9 @@ function perRepo(
       } catch (error) {
         // The repository is gone, or the feature is off (issues can be disabled).
         if (!absent(error)) throw error
-        result = { changes: [], more: false }
+        // With the issues turned off (410), the repository still has pull requests.
+        const off = isBiscuitError(error) && error.status === 410
+        result = { changes: [], more: false, flag: off }
       }
       state.flag ||= result.flag === true
 

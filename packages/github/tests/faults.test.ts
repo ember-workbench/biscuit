@@ -54,3 +54,20 @@ it('keeps a pasted token out of the error when it is not a header value', async 
   expect(isBiscuitError(error, 'UPSTREAM')).toBe(true)
   expect(inspect(error, { depth: 10 })).not.toContain('ghp_fake')
 })
+
+it('reads the pull requests of a repository with issues turned off', async () => {
+  const h = await harness(connector, {
+    connection: installConnection,
+    settings: { backfillDays: 0 },
+    routes(service) {
+      smallGithub(service)
+      service.on('GET', '/repos/{owner}/{repo}/issues', () =>
+        reply({ message: 'Issues has been disabled in this repository.' }, { status: 410 }),
+      )
+    },
+    now,
+  })
+  const run = await h.sync('issues')
+  const types = run.changes.map(change => change.op === 'upsert' && change.record.type)
+  expect(types).toEqual(['pull_request'])
+})
