@@ -33,6 +33,60 @@ function shortStrings(value: unknown): string[] | undefined {
   return list.length > 0 ? list : undefined
 }
 
+/** The seconds of `Retry-After`. `undefined`: no header, or not a number. */
+function retryAfter(headers: Headers): number | undefined {
+  const seconds = Number(headers.get('retry-after') ?? Number.NaN)
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined
+}
+
+/** What a caller can know about a failure: the code, the scopes and the messages of Slack. */
+function failureDetails(data: Readonly<Record<string, unknown>>): Record<string, Json> {
+  const metadata = isPlainObject(data['response_metadata']) ? data['response_metadata'] : {}
+  const messages = shortStrings(metadata['messages'])
+  const details: Record<string, Json> = { error: errorCode(data['error']) }
+  for (const key of ['needed', 'provided']) {
+    if (isString(data[key])) details[key] = errorCode(data[key])
+  }
+  if (messages) details['messages'] = messages
+  return details
+}
+
+function waitDetails(headers: Headers, now: () => Date): Record<string, Json> {
+  // With a wait of 0 seconds there is no time to tell.
+  const wait = retryAfter(headers) || undefined
+  if (wait === undefined) return { rateLimit: { remaining: 0 } }
+  const resetAt = isoAt(now().getTime() + wait * 1000)
+  return { rateLimit: { remaining: 0, ...(resetAt ? { resetAt } : {}) }, retryAfterSeconds: wait }
+}
+
+function failure(
+  name: string,
+  data: Readonly<Record<string, unknown>>,
+  { status, headers }: Pick<HttpResponse, 'status' | 'headers'>,
+  now: () => Date,
+): BiscuitError {
+  const code = errorCode(data['error'])
+  const details = failureDetails(data)
+  if (REAUTH_ERRORS.has(code)) {
+    return new BiscuitError(
+      'NEEDS_REAUTH',
+      `${name}: Slack refused the token (${code}). The connection needs a new grant.`,
+      { status, details },
+    )
+  }
+  if (RATE_LIMIT_ERRORS.has(code)) {
+    return new BiscuitError('RATE_LIMITED', `${name}: Slack rate limit (${code}).`, {
+      status,
+      details: { ...details, ...waitDetails(headers, now) },
+    })
+  }
+  const hint = code === 'missing_scope' && details['needed'] ? ` Needed: ${details['needed']}.` : ''
+  return new BiscuitError('UPSTREAM', `${name}: Slack answered "${code}".${hint}`, {
+    status,
+    details,
+  })
+}
+
 /**
  * Slack answers HTTP 200 for a failed call, with `{ ok: false, error }` in the body.
  * This turns that body into a `BiscuitError`. It returns the body of a good answer.
@@ -48,37 +102,7 @@ export function checkSlackResponse<T = unknown>(
 ): T {
   const { data } = response
   if (!isPlainObject(data) || data['ok'] !== false) return data as T
-  const code = errorCode(data['error'])
-  const metadata = isPlainObject(data['response_metadata']) ? data['response_metadata'] : {}
-  const messages = shortStrings(metadata['messages'])
-  const details: Record<string, Json> = { error: code }
-  if (isString(data['needed'])) details['needed'] = errorCode(data['needed'])
-  if (isString(data['provided'])) details['provided'] = errorCode(data['provided'])
-  if (messages) details['messages'] = messages
-
-  if (REAUTH_ERRORS.has(code)) {
-    throw new BiscuitError(
-      'NEEDS_REAUTH',
-      `${name}: Slack refused the token (${code}). The connection needs a new grant.`,
-      { status: response.status, details },
-    )
-  }
-  if (RATE_LIMIT_ERRORS.has(code)) {
-    const seconds = Number(response.headers.get('retry-after'))
-    const wait = Number.isFinite(seconds) && seconds > 0 ? seconds : undefined
-    const resetAt = wait === undefined ? undefined : isoAt(now().getTime() + wait * 1000)
-    details['rateLimit'] = { remaining: 0, ...(resetAt ? { resetAt } : {}) }
-    if (wait !== undefined) details['retryAfterSeconds'] = wait
-    throw new BiscuitError('RATE_LIMITED', `${name}: Slack rate limit (${code}).`, {
-      status: response.status,
-      details,
-    })
-  }
-  const hint = code === 'missing_scope' && details['needed'] ? ` Needed: ${details['needed']}.` : ''
-  throw new BiscuitError('UPSTREAM', `${name}: Slack answered "${code}".${hint}`, {
-    status: response.status,
-    details,
-  })
+  throw failure(name, data, response, now)
 }
 
 /**
@@ -99,12 +123,10 @@ export function slackClassify(response: {
   if (!isPlainObject(data) || data['ok'] !== false || !isString(data['error'])) return undefined
   if (REAUTH_ERRORS.has(data['error'])) return { kind: 'needs-reauth' }
   if (RATE_LIMIT_ERRORS.has(data['error'])) {
-    const seconds = Number(response.headers.get('retry-after'))
+    const seconds = retryAfter(response.headers)
     return {
       kind: 'rate-limited',
-      ...(response.headers.has('retry-after') && Number.isFinite(seconds) && seconds >= 0
-        ? { retryAfterSeconds: seconds }
-        : {}),
+      ...(seconds === undefined ? {} : { retryAfterSeconds: seconds }),
     }
   }
   return undefined
@@ -120,8 +142,8 @@ export function serializeArguments(input: unknown): Record<string, string | numb
   if (!isPlainObject(input)) return out
   for (const [key, value] of Object.entries(input)) {
     if (isNullOrUndefined(value)) continue
-    out[key] =
-      isString(value) || isNumber(value) || isBoolean(value) ? value : JSON.stringify(value)
+    const plain = isString(value) || isNumber(value) || isBoolean(value)
+    out[key] = plain ? value : JSON.stringify(value)
   }
   return out
 }

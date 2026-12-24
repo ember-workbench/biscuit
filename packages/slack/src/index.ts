@@ -33,15 +33,14 @@ export function slackRateLimit(
   return { remaining: 0, ...(resetAt ? { resetAt } : {}) }
 }
 
+function adminSkips(): Record<string, string> {
+  const operations = adminActions.flatMap(action => action.operation ?? [])
+  return Object.fromEntries(operations.map(operation => [operation, ADMIN_SKIP_REASON]))
+}
+
 /** Makes the Slack connector. `slack` and `slackAdmin` are the two ready-made ones. */
 export function createSlack(options: SlackOptions = {}): Connector {
   const now = options.now ?? (() => new Date())
-  const skipped: Record<string, string> = { ...skippedMethods }
-  if (!options.admin) {
-    for (const action of adminActions) {
-      if (action.operation) skipped[action.operation] = ADMIN_SKIP_REASON
-    }
-  }
   return defineConnector({
     id: 'slack',
     name: 'Slack',
@@ -55,7 +54,7 @@ export function createSlack(options: SlackOptions = {}): Connector {
     references,
     rateLimit: response => slackRateLimit(response, now),
     classify: slackClassify,
-    skipped,
+    skipped: { ...skippedMethods, ...(options.admin ? {} : adminSkips()) },
   })
 }
 

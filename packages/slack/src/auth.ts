@@ -89,6 +89,17 @@ function accountOf(teamId: unknown, enterpriseId: unknown, orgInstall: unknown):
   return account
 }
 
+/**
+ * The answer of `auth.test` for the token of a grant. The workspace URL makes the permalinks.
+ * A failure here does not fail the connect.
+ */
+async function grantTest(context: AuthContext, accessToken: unknown): Promise<AuthTest> {
+  if (!isString(accessToken)) return {}
+  return authTest(context, accessToken).catch(() => ({}))
+}
+
+const flag = (value: unknown): true | undefined => (value === true ? true : undefined)
+
 /** The identity from an `oauth.v2.access` answer. `auth.test` adds the workspace URL. */
 async function identifyOAuth(
   context: AuthContext,
@@ -99,13 +110,10 @@ async function identifyOAuth(
   const team = part(token, 'team')
   const enterprise = part(token, 'enterprise')
   const user = part(token, 'authed_user')
-  const accessToken = kind === 'user' ? user['access_token'] : token['access_token']
-  let test: AuthTest = {}
-  if (isString(accessToken)) {
-    // The workspace URL makes the permalinks. A failure here does not fail the connect.
-    test = await authTest(context, accessToken).catch(() => ({}))
-  }
-  const scopes = scopeList(kind === 'user' ? user['scope'] : token['scope'])
+  // The grant of a person is under `authed_user`. The grant of the bot is at the top.
+  const grant = kind === 'user' ? user : token
+  const test = await grantTest(context, grant['access_token'])
+  const scopes = scopeList(grant['scope'])
   const label = isString(team['name']) ? team['name'] : enterprise['name']
   return {
     account: accountOf(team['id'], enterprise['id'], token['is_enterprise_install']),
@@ -114,10 +122,9 @@ async function identifyOAuth(
     meta: metaOf({
       teamId: team['id'],
       enterpriseId: enterprise['id'],
-      enterpriseInstall: token['is_enterprise_install'] === true ? true : undefined,
+      enterpriseInstall: flag(token['is_enterprise_install']),
       appId: token['app_id'],
-      botUserId: kind === 'install' ? token['bot_user_id'] : undefined,
-      userId: kind === 'user' ? user['id'] : undefined,
+      ...(kind === 'user' ? { userId: user['id'] } : { botUserId: token['bot_user_id'] }),
       workspaceUrl: test.ok === false ? undefined : test.url,
     }),
   }
@@ -142,7 +149,7 @@ async function identifyToken(context: AuthContext, credentials: Credentials): Pr
     meta: metaOf({
       teamId: test.team_id,
       enterpriseId: test.enterprise_id,
-      enterpriseInstall: test.is_enterprise_install === true ? true : undefined,
+      enterpriseInstall: flag(test.is_enterprise_install),
       userId: test.user_id,
       botId: test.bot_id,
       workspaceUrl: test.url,
@@ -150,27 +157,15 @@ async function identifyToken(context: AuthContext, credentials: Credentials): Pr
   }
 }
 
-/**
- * Token rotation. Slack takes `grant_type=refresh_token` at `oauth.v2.access` and answers
- * with a new access token and a new refresh token. A refused refresh means a lost grant.
- */
-async function refresh(
-  context: AuthContext,
-  credentials: Credentials,
-  now: () => Date,
-): Promise<Credentials> {
-  if (!credentials.refreshToken) {
-    throw new BiscuitError('NEEDS_REAUTH', 'The Slack token expired and has no refresh token.')
-  }
+async function sendRefresh(context: AuthContext, refreshToken: string): Promise<Response> {
   const body = new URLSearchParams({
     grant_type: 'refresh_token',
-    refresh_token: credentials.refreshToken,
+    refresh_token: refreshToken,
     client_id: await context.secret('clientId'),
     client_secret: await context.secret('clientSecret'),
   })
-  let response: Response
   try {
-    response = await context.fetch(TOKEN_URL, {
+    return await context.fetch(TOKEN_URL, {
       method: 'POST',
       headers: {
         'content-type': 'application/x-www-form-urlencoded',
@@ -181,36 +176,62 @@ async function refresh(
   } catch {
     throw new BiscuitError('UPSTREAM', 'Slack gave no response to the token refresh.')
   }
-  if (response.status >= 500 || response.status === 429) {
-    throw new BiscuitError('UPSTREAM', `The Slack token refresh returned ${response.status}.`, {
-      status: response.status,
-    })
+}
+
+/** The token of a good answer. A refused refresh means a lost grant. */
+async function refreshedToken(response: Response): Promise<Token> {
+  const { status } = response
+  if (status >= 500 || status === 429) {
+    throw new BiscuitError('UPSTREAM', `The Slack token refresh returned ${status}.`, { status })
   }
   const token: unknown = await response.json().catch(() => undefined)
-  if (response.ok && !isPlainObject(token)) {
-    throw new BiscuitError('UPSTREAM', 'The Slack token refresh gave no JSON object.')
-  }
-  if (!response.ok || !isPlainObject(token) || token['ok'] === false) {
-    const error = isPlainObject(token) ? code(token['error']) : `status_${response.status}`
-    if (TEMPORARY_ERRORS.has(error)) {
-      throw new BiscuitError('UPSTREAM', `The Slack token refresh failed for now (${error}).`)
+  if (!isPlainObject(token)) {
+    if (response.ok) {
+      throw new BiscuitError('UPSTREAM', 'The Slack token refresh gave no JSON object.')
     }
-    throw new BiscuitError('NEEDS_REAUTH', `Slack refused the token refresh (${error}).`)
+    throw refused(`status_${status}`)
   }
+  if (!response.ok || token['ok'] === false) throw refused(code(token['error']))
+  return token
+}
+
+function refused(error: string): BiscuitError {
+  return TEMPORARY_ERRORS.has(error)
+    ? new BiscuitError('UPSTREAM', `The Slack token refresh failed for now (${error}).`)
+    : new BiscuitError('NEEDS_REAUTH', `Slack refused the token refresh (${error}).`)
+}
+
+/**
+ * Token rotation. Slack takes `grant_type=refresh_token` at `oauth.v2.access` and answers
+ * with a new access token and a new refresh token.
+ */
+async function refresh(
+  context: AuthContext,
+  credentials: Credentials,
+  now: () => Date,
+): Promise<Credentials> {
+  if (!credentials.refreshToken) {
+    throw new BiscuitError('NEEDS_REAUTH', 'The Slack token expired and has no refresh token.')
+  }
+  const token = await refreshedToken(await sendRefresh(context, credentials.refreshToken))
   // A user token can come back under `authed_user`, as in the first exchange.
-  const user = part(token, 'authed_user')
-  const source = isString(token['access_token']) ? token : user
+  const source = isString(token['access_token']) ? token : part(token, 'authed_user')
   if (!isString(source['access_token'])) {
     throw new BiscuitError('UPSTREAM', 'The Slack token refresh gave no access token.')
   }
   return {
     ...credentials,
-    accessToken: source['access_token'],
-    refreshToken: isString(source['refresh_token'])
-      ? source['refresh_token']
-      : credentials.refreshToken,
+    ...tokenPair(source),
     ...(isString(source['token_type']) ? { tokenType: source['token_type'] } : {}),
     ...expiry(source['expires_in'], now()),
+  }
+}
+
+/** The access token and the refresh token that an answer holds. */
+function tokenPair(source: Token): { accessToken?: string; refreshToken?: string } {
+  return {
+    ...(isString(source['access_token']) ? { accessToken: source['access_token'] } : {}),
+    ...(isString(source['refresh_token']) ? { refreshToken: source['refresh_token'] } : {}),
   }
 }
 
@@ -222,6 +243,23 @@ export interface SlackAuthOptions {
   readonly now?: () => Date
 }
 
+/** What the two OAuth specs have in common. */
+function oauthParts(kind: 'install' | 'user', now: () => Date) {
+  return {
+    type: 'oauth2',
+    kind,
+    authorizeUrl: AUTHORIZE_URL,
+    tokenUrl: TOKEN_URL,
+    secrets: ['clientId', 'clientSecret'],
+    identify: (context: AuthContext, token: Token) => identifyOAuth(context, token, kind),
+    refresh: (context: AuthContext, credentials: Credentials) => refresh(context, credentials, now),
+  } as const
+}
+
+function pastedToken(kind: 'install' | 'user', label: string): AuthSpec {
+  return { type: 'token', kind, label, secrets: [], identify: identifyToken }
+}
+
 /**
  * The auth specs of Slack, in this order:
  * 0. the bot install (OAuth v2, `xoxb-` token), `kind: 'install'`
@@ -231,65 +269,32 @@ export interface SlackAuthOptions {
  */
 export function slackAuth(options: SlackAuthOptions = {}): AuthSpec[] {
   const now = options.now ?? (() => new Date())
-  const botScopes = options.botScopes ?? DEFAULT_BOT_SCOPES
-  const userScopes = options.userScopes ?? DEFAULT_USER_SCOPES
-  const secrets = ['clientId', 'clientSecret'] as const
+  const credentials = (token: Token, tokenType: string): Partial<Credentials> => ({
+    ...tokenPair(token),
+    tokenType,
+    ...expiry(token['expires_in'], now()),
+  })
   return [
     {
-      type: 'oauth2',
-      kind: 'install',
-      authorizeUrl: AUTHORIZE_URL,
-      tokenUrl: TOKEN_URL,
-      scopes: botScopes,
-      secrets,
-      identify: (context, token) => identifyOAuth(context, token, 'install'),
+      ...oauthParts('install', now),
+      scopes: options.botScopes ?? DEFAULT_BOT_SCOPES,
       credentials(token) {
         assertOk(token, 'code exchange')
-        return {
-          ...(isString(token['access_token']) ? { accessToken: token['access_token'] } : {}),
-          ...(isString(token['refresh_token']) ? { refreshToken: token['refresh_token'] } : {}),
-          tokenType: 'bot',
-          ...expiry(token['expires_in'], now()),
-        }
+        return credentials(token, 'bot')
       },
-      refresh: (context, credentials) => refresh(context, credentials, now),
     },
     {
-      type: 'oauth2',
-      kind: 'user',
-      authorizeUrl: AUTHORIZE_URL,
-      tokenUrl: TOKEN_URL,
+      ...oauthParts('user', now),
       // Slack takes the scopes of a person in `user_scope`. `scope` is for the bot, so it is empty.
       scopes: [],
-      extraAuthorizeParams: { user_scope: userScopes.join(',') },
-      secrets,
-      identify: (context, token) => identifyOAuth(context, token, 'user'),
+      extraAuthorizeParams: { user_scope: (options.userScopes ?? DEFAULT_USER_SCOPES).join(',') },
       credentials(token) {
         assertOk(token, 'code exchange')
         // The token of the person is under `authed_user`, not at the top.
-        const user = part(token, 'authed_user')
-        return {
-          ...(isString(user['access_token']) ? { accessToken: user['access_token'] } : {}),
-          ...(isString(user['refresh_token']) ? { refreshToken: user['refresh_token'] } : {}),
-          tokenType: 'user',
-          ...expiry(user['expires_in'], now()),
-        }
+        return credentials(part(token, 'authed_user'), 'user')
       },
-      refresh: (context, credentials) => refresh(context, credentials, now),
     },
-    {
-      type: 'token',
-      kind: 'install',
-      label: 'Bot token (xoxb-…)',
-      secrets: [],
-      identify: identifyToken,
-    },
-    {
-      type: 'token',
-      kind: 'user',
-      label: 'User token (xoxp-…)',
-      secrets: [],
-      identify: identifyToken,
-    },
+    pastedToken('install', 'Bot token (xoxb-…)'),
+    pastedToken('user', 'User token (xoxp-…)'),
   ]
 }

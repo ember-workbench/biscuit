@@ -25,6 +25,19 @@ function base64Bytes(name: string, text: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(Buffer.from(text, 'base64'))
 }
 
+function bytesOf(name: string, input: UploadFileInput): Uint8Array<ArrayBuffer> {
+  if (isString(input.content) === isString(input.content_base64)) {
+    throw new BiscuitError('INVALID_INPUT', `${name}: pass one of content and content_base64.`)
+  }
+  const bytes = isString(input.content)
+    ? new TextEncoder().encode(input.content)
+    : base64Bytes(name, input.content_base64 ?? '')
+  if (bytes.byteLength === 0) {
+    throw new BiscuitError('INVALID_INPUT', `${name}: the file is empty.`)
+  }
+  return bytes
+}
+
 /**
  * `files.uploadV2` is not one Slack method. The official SDK runs three calls, and this
  * action does the same:
@@ -64,15 +77,7 @@ export const uploadFile: Action<UploadFileInput, unknown> = defineAction({
   },
   async run(context: ActionContext, input: UploadFileInput): Promise<unknown> {
     const name = 'slack.files.uploadV2'
-    if (isString(input.content) === isString(input.content_base64)) {
-      throw new BiscuitError('INVALID_INPUT', `${name}: pass one of content and content_base64.`)
-    }
-    const bytes = isString(input.content)
-      ? new TextEncoder().encode(input.content)
-      : base64Bytes(name, input.content_base64 ?? '')
-    if (bytes.byteLength === 0) {
-      throw new BiscuitError('INVALID_INPUT', `${name}: the file is empty.`)
-    }
+    const bytes = bytesOf(name, input)
     const slot = await slackCall<{ upload_url?: unknown; file_id?: unknown }>(
       context,
       'files.getUploadURLExternal',
