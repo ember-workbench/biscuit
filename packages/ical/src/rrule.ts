@@ -50,6 +50,7 @@ export function parseRule(text: string): Rule {
       .map(item => {
         const value = Number(item)
         const fits =
+          item !== '' &&
           Number.isInteger(value) &&
           ((value >= low && value <= high) || (negative && value < 0 && value >= -high))
         return fits ? value : bad(text, `"${item}" is not a value of ${name}`)

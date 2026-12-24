@@ -7,6 +7,12 @@ const FROM = '1996-01-01T00:00:00Z'
 const all = (start: string, rule: string, more: string[] = [], to = '2010-01-01T00:00:00Z') =>
   days(series(start, rule, more), FROM, to)
 
+describe('a list with an empty value', () => {
+  it.each(['BYHOUR=', 'BYMINUTE=', 'BYSECOND=9,', 'BYHOUR=9,,10'])('refuses %s', part => {
+    expect(() => all('19970902T090000', `FREQ=DAILY;COUNT=2;${part}`)).toThrow(ICalError)
+  })
+})
+
 describe('COUNT, UNTIL and INTERVAL', () => {
   it('daily for 10 occurrences', () => {
     expect(all('19970902T090000', 'FREQ=DAILY;COUNT=10')).toEqual([
