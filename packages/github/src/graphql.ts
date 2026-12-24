@@ -2,6 +2,7 @@ import { isArray, isPlainObject, isString } from '@sindresorhus/is'
 import { BiscuitError, defineAction, type Action, type JsonSchema } from '@biscuit-ts/core'
 import { Kind, parse, type DocumentNode } from 'graphql'
 import { hostsFor } from './hosts.js'
+import { githubRateLimit } from './rate-limit.js'
 
 /** The input of `github.graphql.query` and `github.graphql.mutate`. */
 export interface GraphqlInput {
@@ -88,10 +89,17 @@ function graphqlAction(
             ...(isArray(item['path']) ? { path: item['path'].join('.') } : {}),
           }
         })
-        throw new BiscuitError('UPSTREAM', `${meta.name}: GraphQL error: ${list[0]!.message}`, {
-          status: response.status,
-          details: { errors: list },
-        })
+        // GitHub reports a used-up limit with HTTP 200 here, so the client does not see it.
+        const limited = list.some(item => item.type === 'RATE_LIMITED')
+        const rateLimit = limited ? githubRateLimit(response) : undefined
+        throw new BiscuitError(
+          limited ? 'RATE_LIMITED' : 'UPSTREAM',
+          `${meta.name}: GraphQL error: ${list[0]!.message}`,
+          {
+            status: response.status,
+            details: { errors: list, ...(rateLimit ? { rateLimit: { ...rateLimit } } : {}) },
+          },
+        )
       }
       return payload['data']
     },

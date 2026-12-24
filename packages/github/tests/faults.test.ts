@@ -71,3 +71,24 @@ it('reads the pull requests of a repository with issues turned off', async () =>
   const types = run.changes.map(change => change.op === 'upsert' && change.record.type)
   expect(types).toEqual(['pull_request'])
 })
+
+it('names a GraphQL answer about the rate limit RATE_LIMITED', async () => {
+  const h = await harness(connector, {
+    connection: installConnection,
+    routes: service =>
+      service.on('POST', '/graphql', () =>
+        reply(
+          { errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded' }] },
+          { headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1796950800' } },
+        ),
+      ),
+    now,
+  })
+  const error = await h
+    .run('github.graphql.query', { query: '{ viewer { login } }' })
+    .catch((caught: unknown) => caught)
+  expect(isBiscuitError(error, 'RATE_LIMITED')).toBe(true)
+  expect(error).toMatchObject({
+    details: { rateLimit: { remaining: 0, resetAt: '2026-12-11T01:00:00.000Z' } },
+  })
+})
