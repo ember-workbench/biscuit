@@ -94,4 +94,17 @@ module('Acceptance | demo', function (hooks) {
     assert.dom('[data-demo-messages]').doesNotExist()
     assert.dom('[data-demo-status]').includesText('did not run')
   })
+
+  test('a reset while a step runs starts with no call', async function (assert) {
+    await visit('/demo')
+    await waitFor('[data-demo-step]:not([disabled])')
+    // The two clicks come in one turn, so the reset comes before the tool answers.
+    find('[data-demo-step]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    find('[data-demo-reset]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await settled()
+    assert.dom('[data-demo-call]').doesNotExist()
+    assert.dom('[data-demo-status]').includesText('Ready')
+    await click('[data-demo-step]')
+    assert.dom('[data-demo-call]').exists({ count: 1 })
+  })
 })

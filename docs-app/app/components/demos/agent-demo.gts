@@ -93,6 +93,7 @@ export default class AgentDemo extends Component {
     this.tools = []
     this.calls = []
     this.approval = undefined
+    this.busy = false
     this.failure = ''
     try {
       // The runtime and the connectors load with this page only, not with the guide.
@@ -109,6 +110,7 @@ export default class AgentDemo extends Component {
       })
       this.backend = backend
     } catch (error) {
+      if (run !== this.run || this.isDestroying) return
       this.failure = `The demo did not start: ${error instanceof Error ? error.message : String(error)}`
     }
   }
@@ -116,11 +118,15 @@ export default class AgentDemo extends Component {
   step = async (): Promise<void> => {
     const { backend, next } = this
     if (!backend || !next || this.busy) return
+    // A reset starts a new run. An answer for the old run changes nothing.
+    const { run } = this
+    const isOld = () => run !== this.run
     this.busy = true
     try {
       const tool = this.tools.find(item => item.name === next.tool)
       if (!tool) throw new Error(`No tool ${next.tool}`)
       const result = await waitForPromise(tool.execute(next.input))
+      if (isOld()) return
       this.calls = [
         ...this.calls,
         {
@@ -134,12 +140,13 @@ export default class AgentDemo extends Component {
         },
       ]
       if (result.status === 'pending' && result.approvalId) {
-        this.approval = await waitForPromise(backend.client.approvals.get(result.approvalId))
+        const approval = await waitForPromise(backend.client.approvals.get(result.approvalId))
+        if (!isOld()) this.approval = approval
       }
     } catch (error) {
-      this.failure = error instanceof Error ? error.message : String(error)
+      if (!isOld()) this.failure = error instanceof Error ? error.message : String(error)
     } finally {
-      this.busy = false
+      if (!isOld()) this.busy = false
     }
   }
 
