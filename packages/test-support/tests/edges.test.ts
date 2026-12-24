@@ -274,7 +274,9 @@ describe('the HTTP checks', () => {
       routes: service => service.on('GET', '/items/{id}', reply({}, { status: 404 })),
     })
     expect(found[0]).toContain('widgets.items.get | the sample input failed')
-    expect(found.at(-1)).toContain('widgets HTTP client | the fake service has no route for')
+    expect(found.at(-1)).toBe(
+      'widgets HTTP client | the fake service has no route for GraphQL Item (/graphql). Add it in `options.routes`',
+    )
   })
 
   it('http.refresh: a refresh that does not give the new token', async () => {

@@ -94,10 +94,8 @@ export async function makeHarness(env: Env, over: HarnessChange = {}): Promise<H
 }
 
 /** The name of a request that no route matched. */
-function describeUnmatched({ graphql, route, method, path, url }: FakeRequest): string {
-  if (graphql && route === undefined && method === 'POST') {
-    return `GraphQL ${graphql.operationName ?? graphql.field} (${path})`
-  }
+function describeUnmatched({ graphql, method, path, url }: FakeRequest): string {
+  if (graphql) return `GraphQL ${graphql.operationName ?? graphql.field} (${path})`
   return `${method} ${url.origin}${url.pathname}`
 }
 
