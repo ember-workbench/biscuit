@@ -50,11 +50,40 @@ function pullOf(input: { repo?: unknown; number?: unknown }): { repo: string; nu
 
 const NO_WRITES = 'This action only reads. Kiln has no write that a connector can call.'
 
-/** The five actions of the connector. Each one has the risk `read`. */
-export function kilnActions(options: KilnActionOptions = {}): readonly Action[] {
-  const app = options.appUrl === undefined ? {} : { appUrl: options.appUrl }
+/** The `appUrl` option, when the caller gives it. */
+function appOf({ appUrl }: KilnActionOptions): { appUrl?: string } {
+  return appUrl === undefined ? {} : { appUrl }
+}
 
-  const stacksList = defineAction<{
+function listInput(): JsonSchema {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      list: {
+        type: 'string',
+        enum: [...LIST_KINDS],
+        description:
+          '`created`: the pull requests that you made (default). `review-requests`: the ' +
+          'ones that ask for your review.',
+      },
+      links: linksProperty,
+      singles: {
+        type: 'boolean',
+        description: 'Also give the pull requests that are in no stack. Default true.',
+      },
+      maxPages: {
+        type: 'integer',
+        minimum: 1,
+        maximum: MAX_PAGES_LIMIT,
+        description: 'The pages of 50 pull requests to read. Default 4. `more` tells the rest.',
+      },
+    },
+  }
+}
+
+const stacksList = (options: KilnActionOptions) =>
+  defineAction<{
     list?: ListKind
     links?: boolean
     singles?: boolean
@@ -74,37 +103,14 @@ export function kilnActions(options: KilnActionOptions = {}): readonly Action[] 
     identities: ['user'],
     generated: false,
     operation: 'stacks.list',
-    input: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        list: {
-          type: 'string',
-          enum: [...LIST_KINDS],
-          description:
-            '`created`: the pull requests that you made (default). `review-requests`: the ' +
-            'ones that ask for your review.',
-        },
-        links: linksProperty,
-        singles: {
-          type: 'boolean',
-          description: 'Also give the pull requests that are in no stack. Default true.',
-        },
-        maxPages: {
-          type: 'integer',
-          minimum: 1,
-          maximum: MAX_PAGES_LIMIT,
-          description: 'The pages of 50 pull requests to read. Default 4. `more` tells the rest.',
-        },
-      },
-    },
+    input: listInput(),
     async run(context, input) {
       const list = input?.list ?? 'created'
       const derived = await derive(graphqlCall(context, options.baseUrl), {
         lists: [list],
         withLinks: input?.links === true,
         ...(input?.maxPages === undefined ? {} : { maxPages: input.maxPages }),
-        ...app,
+        ...appOf(options),
       })
       const loaded = derived.lists[0]!
       const singles = isBoolean(input?.singles) ? input.singles : true
@@ -120,7 +126,8 @@ export function kilnActions(options: KilnActionOptions = {}): readonly Action[] 
     },
   })
 
-  const stacksGet = defineAction<{ repo: string; number: number; links?: boolean }>({
+const stacksGet = (options: KilnActionOptions) =>
+  defineAction<{ repo: string; number: number; links?: boolean }>({
     name: 'kiln.stacks.get',
     connector: 'kiln',
     title: 'Get the stack of a pull request',
@@ -142,7 +149,7 @@ export function kilnActions(options: KilnActionOptions = {}): readonly Action[] 
           lists: [list],
           withLinks: false,
           maxPages: MAX_PAGES_LIMIT,
-          ...app,
+          ...appOf(options),
         })
         const found = derived.stacks.find(
           stack =>
@@ -158,7 +165,7 @@ export function kilnActions(options: KilnActionOptions = {}): readonly Action[] 
         const links = await loadLinks(graphql, [found.repo])
         const stack = stackView(group, {
           list,
-          ...app,
+          ...appOf(options),
           links: { repos: links, keys: knownKeys(links.values()) },
         })
         return { stack, list }
@@ -170,7 +177,8 @@ export function kilnActions(options: KilnActionOptions = {}): readonly Action[] 
     },
   })
 
-  const pullRequestsGet = defineAction<{ repo: string; number: number }>({
+const pullRequestsGet = (options: KilnActionOptions) =>
+  defineAction<{ repo: string; number: number }>({
     name: 'kiln.pullRequests.get',
     connector: 'kiln',
     title: 'Get the Kiln frame of a pull request',
@@ -199,7 +207,8 @@ export function kilnActions(options: KilnActionOptions = {}): readonly Action[] 
     },
   })
 
-  const linksGet = defineAction<{ repo: string }>({
+const linksGet = (options: KilnActionOptions) =>
+  defineAction<{ repo: string }>({
     name: 'kiln.links.get',
     connector: 'kiln',
     title: 'Get links.json of a repository',
@@ -241,7 +250,8 @@ export function kilnActions(options: KilnActionOptions = {}): readonly Action[] 
     },
   })
 
-  const linksForPullRequest = defineAction<{ repo: string; number: number }>({
+const linksForPullRequest = (options: KilnActionOptions) =>
+  defineAction<{ repo: string; number: number }>({
     name: 'kiln.links.forPullRequest',
     connector: 'kiln',
     title: 'Get the plan items of a pull request',
@@ -277,5 +287,8 @@ export function kilnActions(options: KilnActionOptions = {}): readonly Action[] 
     },
   })
 
-  return [stacksList, stacksGet, pullRequestsGet, linksGet, linksForPullRequest] as Action[]
+/** The five actions of the connector. Each one has the risk `read`. */
+export function kilnActions(options: KilnActionOptions = {}): readonly Action[] {
+  const actions = [stacksList, stacksGet, pullRequestsGet, linksGet, linksForPullRequest]
+  return actions.map(action => action(options) as Action)
 }

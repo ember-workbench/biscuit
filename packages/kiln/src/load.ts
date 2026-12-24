@@ -78,27 +78,35 @@ export function graphqlCall(context: ActionContext, baseUrl?: string): GraphqlCa
       json: { query, variables },
       ...(context.signal ? { signal: context.signal } : {}),
     })
-    const payload = isPlainObject(response.data) ? response.data : {}
-    const errors: unknown[] = isArray(payload['errors']) ? payload['errors'] : []
-    if (errors.length > 0) {
-      const list = errors.slice(0, 10).map(error => {
-        const item = isPlainObject(error) ? error : {}
-        return {
-          message: isString(item['message']) ? item['message'] : 'Unknown error',
-          ...(isString(item['type']) ? { type: item['type'] } : {}),
-        }
-      })
-      const first = list[0]!
-      const notFound = first.type === 'NOT_FOUND'
-      throw new BiscuitError(
-        notFound ? 'NOT_FOUND' : 'UPSTREAM',
-        `GitHub GraphQL error: ${first.message}`,
-        { status: response.status, details: { errors: list } },
-      )
+    const payload = dictOf(response.data)
+    if (isArray(payload['errors']) && payload['errors'].length > 0) {
+      throw graphqlError(payload['errors'], response.status)
     }
-    const { rateLimit, ...data } = isPlainObject(payload['data']) ? payload['data'] : {}
+    const { rateLimit, ...data } = dictOf(payload['data'])
     return { data, rateLimit: points(rateLimit) }
   }
+}
+
+function dictOf(value: unknown): Record<string, unknown> {
+  return isPlainObject(value) ? value : {}
+}
+
+function textOf(value: unknown, fallback = ''): string {
+  return isString(value) ? value : fallback
+}
+
+/** The first error of an answer. The details hold 10 errors at most. */
+function graphqlError(errors: readonly unknown[], status: number): BiscuitError {
+  const list = errors.slice(0, 10).map(error => {
+    const { message, type } = dictOf(error)
+    return { message: textOf(message, 'Unknown error'), ...(isString(type) ? { type } : {}) }
+  })
+  const first = list[0]!
+  return new BiscuitError(
+    first.type === 'NOT_FOUND' ? 'NOT_FOUND' : 'UPSTREAM',
+    `GitHub GraphQL error: ${first.message}`,
+    { status, details: { errors: list } },
+  )
 }
 
 // ───────────────────────────── The list ─────────────────────────────
@@ -131,6 +139,11 @@ function restackItem(node: ListNode): RestackItem {
   return { key: node.id, owner, repo, base: node.baseRefName, head: node.headRefName }
 }
 
+/** An open pull request that is not of a fork. */
+function canRestack(node: ListNode): boolean {
+  return node.state === 'OPEN' && !node.isCrossRepository
+}
+
 /** The pages that `loadList` reads when the caller gives no number. Kiln reads one. */
 export const DEFAULT_MAX_PAGES = 4
 export const MAX_PAGES_LIMIT = 20
@@ -152,6 +165,60 @@ async function restackOf(
   return { behindBy, rateLimit }
 }
 
+interface ListPage {
+  readonly login: string
+  readonly nodes: readonly unknown[]
+  readonly more: boolean
+  readonly cursor: unknown
+}
+
+/** One page of the list query. Throws for an answer of another shape. */
+function readPage({ data }: GraphqlAnswer): ListPage {
+  const { login } = dictOf(data['viewer'])
+  const { nodes, pageInfo } = dictOf(data['search'])
+  if (!isString(login) || !isArray(nodes) || !isPlainObject(pageInfo)) {
+    throw new BiscuitError('UPSTREAM', 'Kiln cannot read the answer of the list query.')
+  }
+  return {
+    login,
+    nodes,
+    more: pageInfo['hasNextPage'] === true,
+    cursor: pageInfo['endCursor'],
+  }
+}
+
+interface ListPages {
+  readonly nodes: readonly (ListNode | 'empty')[]
+  readonly login: string
+  readonly unreadable: number
+  readonly more: boolean
+  readonly rateLimit: GraphqlPoints | null
+}
+
+/** Reads the pages of a list, up to `maxPages`. */
+async function readPages(
+  graphql: GraphqlCall,
+  kind: ListKind,
+  maxPages: number,
+): Promise<ListPages> {
+  const raws: unknown[] = []
+  let last: ListPage = { login: '', nodes: [], more: false, cursor: null }
+  let after: string | null = null
+  let rateLimit: GraphqlPoints | null = null
+  for (let page = 0; page < maxPages; page++) {
+    const answer = await graphql(LIST_QUERY, { search: listSearch(kind), first: PAGE_SIZE, after })
+    rateLimit = answer.rateLimit ?? rateLimit
+    last = readPage(answer)
+    raws.push(...last.nodes.filter(raw => raw !== null && raw !== undefined))
+    if (!last.more || !isNonEmptyString(last.cursor) || last.cursor === after) break
+    after = last.cursor
+  }
+  const read = raws.map(readListNode)
+  const nodes = read.filter(node => node !== undefined)
+  const { login, more } = last
+  return { nodes, login, unreadable: read.length - nodes.length, more, rateLimit }
+}
+
 /**
  * Loads one list: the list query, then the restack query for the pull requests on it, then
  * the groups. A pull request of a fork is left out of the restack query: the compare of its
@@ -163,45 +230,9 @@ export async function loadList(
   options: { maxPages?: number; restack?: boolean } = {},
 ): Promise<LoadedList> {
   const maxPages = Math.min(Math.max(1, options.maxPages ?? DEFAULT_MAX_PAGES), MAX_PAGES_LIMIT)
-  const nodes: (ListNode | 'empty')[] = []
-  let login: string | undefined
-  let unreadable = 0
-  let more = false
-  let after: string | null = null
-  let rateLimit: GraphqlPoints | null = null
-  for (let page = 0; page < maxPages; page++) {
-    const answer = await graphql(LIST_QUERY, { search: listSearch(kind), first: PAGE_SIZE, after })
-    rateLimit = answer.rateLimit ?? rateLimit
-    const viewer = answer.data['viewer']
-    const search = answer.data['search']
-    const pageInfo = isPlainObject(search) ? search['pageInfo'] : undefined
-    if (
-      !isPlainObject(viewer) ||
-      !isString(viewer['login']) ||
-      !isPlainObject(search) ||
-      !isArray(search['nodes']) ||
-      !isPlainObject(pageInfo)
-    ) {
-      throw new BiscuitError('UPSTREAM', 'Kiln cannot read the answer of the list query.')
-    }
-    login = viewer['login']
-    for (const raw of search['nodes']) {
-      if (raw === null || raw === undefined) continue
-      const node = readListNode(raw)
-      if (node === undefined) unreadable++
-      else nodes.push(node)
-    }
-    more = pageInfo['hasNextPage'] === true
-    const cursor: unknown = pageInfo['endCursor']
-    if (!more || !isNonEmptyString(cursor) || cursor === after) break
-    after = cursor
-  }
-
+  const { nodes, login, unreadable, more, rateLimit } = await readPages(graphql, kind, maxPages)
   const items = nodes
-    .filter(
-      (node): node is ListNode =>
-        node !== 'empty' && node.state === 'OPEN' && !node.isCrossRepository,
-    )
+    .filter((node): node is ListNode => node !== 'empty' && canRestack(node))
     .map(restackItem)
   // `restack: false` leaves the query out. Each restack need is then unknown.
   const restack = await restackOf(graphql, options.restack === false ? [] : items)
@@ -210,7 +241,7 @@ export async function loadList(
   const notices = [notice, unreadableNotice(unreadable)].filter(text => text !== null)
   return {
     kind,
-    login: login ?? '',
+    login,
     pullRequests,
     groups,
     notice: notices.length > 0 ? notices.join(' ') : null,
@@ -268,34 +299,40 @@ export async function loadLinks(
 ): Promise<Map<string, RepoLinks>> {
   const result = new Map<string, RepoLinks>()
   if (repos.length === 0) return result
-  const again: KeyedRepo[] = []
-
-  const first = await readFiles(
-    graphql,
-    repos.map(repo => toRepo(repo, DEFAULT_FOLDER)),
-  )
-  if (isString(first)) {
-    for (const repo of repos) result.set(repo, { state: 'error', message: first })
+  const first = repos.map(repo => toRepo(repo, DEFAULT_FOLDER))
+  const files = await readFiles(graphql, first)
+  if (isString(files)) {
+    for (const repo of repos) result.set(repo, { state: 'error', message: files })
     return result
   }
-  for (const [repo, files] of first) {
-    const folder = treeFolder(files?.config?.text ?? null)
-    if (files !== null && folder !== DEFAULT_FOLDER) again.push(toRepo(repo, folder))
-    else result.set(repo, repoLinksFromFiles(DEFAULT_FOLDER, files))
+  const again: KeyedRepo[] = []
+  for (const [repo, found] of files) {
+    const folder = folderOf(found)
+    if (folder !== DEFAULT_FOLDER) again.push(toRepo(repo, folder))
+    else result.set(repo, repoLinksFromFiles(DEFAULT_FOLDER, found))
   }
-
-  if (again.length > 0) {
-    const second = await readFiles(graphql, again)
-    for (const repo of again) {
-      result.set(
-        repo.key,
-        isString(second)
-          ? { state: 'error', message: second }
-          : repoLinksFromFiles(repo.folder, second.get(repo.key) ?? null),
-      )
-    }
-  }
+  for (const [repo, links] of await readAgain(graphql, again)) result.set(repo, links)
   return result
+}
+
+/** The folder of the knowledge base of a repo. */
+function folderOf(files: LinksFiles | null): string {
+  return files === null ? DEFAULT_FOLDER : treeFolder(files.config?.text ?? null)
+}
+
+/** The links of the repos whose config names another folder. */
+async function readAgain(
+  graphql: GraphqlCall,
+  repos: readonly KeyedRepo[],
+): Promise<[string, RepoLinks][]> {
+  if (repos.length === 0) return []
+  const files = await readFiles(graphql, repos)
+  return repos.map(repo => [
+    repo.key,
+    isString(files)
+      ? { state: 'error', message: files }
+      : repoLinksFromFiles(repo.folder, files.get(repo.key) ?? null),
+  ])
 }
 
 // ───────────────────────────── One pull request ─────────────────────────────
@@ -314,26 +351,21 @@ export async function loadFrame(
   number: number,
 ): Promise<{ frame: PrFrame; rateLimit: GraphqlPoints | null }> {
   const answer = await graphql(PR_QUERY, { ...splitRepo(repo), number })
-  const viewer = answer.data['viewer']
-  const repository = answer.data['repository']
-  const node = isPlainObject(repository) ? repository['pullRequest'] : undefined
-  const missing = new BiscuitError('NOT_FOUND', `GitHub gave no pull request ${repo}#${number}.`)
-  if (node === null || node === undefined) throw missing
+  const node = dictOf(answer.data['repository'])['pullRequest']
+  if (node === null || node === undefined) throw noPullRequest(repo, number)
   const listNode = readListNode(node)
   if (listNode === undefined || listNode === 'empty') {
     throw new BiscuitError('UPSTREAM', 'Kiln cannot read the answer of the PR query.')
   }
-  let behindBy: number | null = null
-  let rateLimit = answer.rateLimit
-  if (listNode.state === 'OPEN' && !listNode.isCrossRepository) {
-    const restack = await restackOf(graphql, [restackItem(listNode)])
-    behindBy = restack.behindBy.get(listNode.id) ?? null
-    rateLimit = restack.rateLimit ?? rateLimit
-  }
-  const login = isPlainObject(viewer) && isString(viewer['login']) ? viewer['login'] : ''
-  const frame = fromPrNode(node, login, behindBy)
-  if (!frame) throw missing
-  return { frame, rateLimit }
+  const restack = await restackOf(graphql, canRestack(listNode) ? [restackItem(listNode)] : [])
+  const behindBy = restack.behindBy.get(listNode.id) ?? null
+  const frame = fromPrNode(node, textOf(dictOf(answer.data['viewer'])['login']), behindBy)
+  if (!frame) throw noPullRequest(repo, number)
+  return { frame, rateLimit: restack.rateLimit ?? answer.rateLimit }
+}
+
+function noPullRequest(repo: string, number: number): BiscuitError {
+  return new BiscuitError('NOT_FOUND', `GitHub gave no pull request ${repo}#${number}.`)
 }
 
 /**
@@ -377,19 +409,14 @@ export async function loadHead(
   number: number,
 ): Promise<PullRequestHead> {
   const answer = await graphql(PR_HEAD_QUERY, { ...splitRepo(repo), number })
-  const repository = answer.data['repository']
-  const node = isPlainObject(repository) ? repository['pullRequest'] : undefined
-  if (!isPlainObject(node)) {
-    throw new BiscuitError('NOT_FOUND', `GitHub gave no pull request ${repo}#${number}.`)
-  }
-  const owner = node['repository']
-  const text = (value: unknown): string => (isString(value) ? value : '')
+  const node = dictOf(answer.data['repository'])['pullRequest']
+  if (!isPlainObject(node)) throw noPullRequest(repo, number)
   return {
-    repo: isPlainObject(owner) && isString(owner['nameWithOwner']) ? owner['nameWithOwner'] : repo,
+    repo: textOf(dictOf(node['repository'])['nameWithOwner'], repo),
     number: isNumber(node['number']) ? node['number'] : number,
-    title: text(node['title']),
-    body: text(node['body']),
-    url: text(node['url']),
-    head: text(node['headRefName']),
+    title: textOf(node['title']),
+    body: textOf(node['body']),
+    url: textOf(node['url']),
+    head: textOf(node['headRefName']),
   }
 }

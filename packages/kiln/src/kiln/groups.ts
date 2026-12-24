@@ -6,7 +6,7 @@
 // - packages/stacks/src/groups.ts (`groupPullRequests`)
 // - packages/stacks/src/signals.ts (`signalsOf`, `isGreen`)
 // - packages/stacks/src/enums.ts (the values and the words of the signals)
-// Changes: string unions for the enum classes. The logic is the same, line for line.
+// Changes: string unions for the enum classes. The logic is the same.
 import type { MergeStateStatus, PullRequest, ReviewDecision, StatusState } from './model.js'
 
 export type GroupKind = 'stack' | 'chain' | 'tree' | 'single'
@@ -125,48 +125,43 @@ export function groupPullRequests(prs: readonly PullRequest[]): {
   notice: string | null
 } {
   const noStackData = prs.length > 0 && prs.every(pr => pr.stack === undefined)
-  const stacks = new Map<string, PullRequest[]>()
-  const rest: PullRequest[] = []
-  for (const pr of prs) {
-    if (!noStackData && pr.stack) {
-      const key = `${pr.repo}#stack-${pr.stack.number}`
-      stacks.set(key, [...(stacks.get(key) ?? []), pr])
-    } else {
-      rest.push(pr)
-    }
-  }
-
+  const { stacks, rest } = splitStacks(prs)
   const byFirst = new Map<string, Group>()
   for (const [key, members] of stacks) byFirst.set(members[0]!.id, stackGroup(key, members))
   for (const group of branchGroups(rest)) byFirst.set(firstIn(prs, group), group)
 
-  const groups: Group[] = []
-  for (const pr of prs) {
-    const group = byFirst.get(pr.id)
-    if (group) groups.push(group)
-  }
+  const groups = prs.flatMap(pr => byFirst.get(pr.id) ?? [])
   return { groups, notice: noStackData ? NO_STACK_DATA : null }
+}
+
+/** The pull requests of each GitHub stack by its key, and the ones that are in no stack. */
+function splitStacks(prs: readonly PullRequest[]): {
+  stacks: Map<string, PullRequest[]>
+  rest: PullRequest[]
+} {
+  const stacks = new Map<string, PullRequest[]>()
+  const rest: PullRequest[] = []
+  for (const pr of prs) {
+    if (pr.stack) add(stacks, `${pr.repo}#stack-${pr.stack.number}`, pr)
+    else rest.push(pr)
+  }
+  return { stacks, rest }
+}
+
+function add<T>(lists: Map<string, T[]>, key: string, item: T): void {
+  const list = lists.get(key)
+  if (list) list.push(item)
+  else lists.set(key, [item])
 }
 
 function stackGroup(key: string, prs: readonly PullRequest[]): Group {
   const bottomUp = [...prs].sort((a, b) => a.stack!.position - b.stack!.position)
-  const first = bottomUp[0]!
-  return linear(
-    'stack',
-    key,
-    `Stack #${first.stack!.number}`,
-    first.stack!.base,
-    first.stack!.size,
-    bottomUp,
-  )
+  const { number, base, size } = bottomUp[0]!.stack!
+  return linear({ kind: 'stack', key, label: `Stack #${number}`, base, size }, bottomUp)
 }
 
 function linear(
-  kind: GroupKind,
-  key: string,
-  label: string,
-  base: string,
-  size: number,
+  head: Pick<Group, 'kind' | 'key' | 'label' | 'base' | 'size'>,
   bottomUp: readonly PullRequest[],
 ): Group {
   const members = bottomUp.map((pr, i) => member(pr, i, i === 0 ? null : bottomUp[i - 1]!.id))
@@ -175,82 +170,60 @@ function linear(
     if (!m.green) break
     mergeLine = m.pr.number
   }
-  return {
-    kind,
-    key,
-    repo: bottomUp[0]!.repo,
-    label,
-    base,
-    size,
-    members: members.reverse(),
-    mergeLine,
-  }
+  const { kind, key, label, base, size } = head
+  const { repo } = bottomUp[0]!
+  return { kind, key, repo, label, base, size, members: members.reverse(), mergeLine }
 }
 
 function member(pr: PullRequest, depth: number, parent: string | null): Member {
   return { pr, signals: signalsOf(pr), green: isGreen(pr), depth, parent }
 }
 
-/** The branch chains, the trees and the singles of the pull requests with no GitHub stack. */
-function branchGroups(prs: readonly PullRequest[]): Group[] {
+/** Finds the pull request that another one is based on, or null. */
+function parentsOf(prs: readonly PullRequest[]): (pr: PullRequest) => PullRequest | null {
   // A pull request of a fork has a head branch in another repo, so no other one is based on it,
   // and it is based on no other one.
   const sameRepo = (pr: PullRequest) => !pr.isCrossRepository
   const byHead = new Map<string, PullRequest>()
   for (const pr of prs) if (sameRepo(pr)) byHead.set(`${pr.repo}:${pr.head}`, pr)
-  const parentOf = (pr: PullRequest) =>
-    sameRepo(pr) ? (byHead.get(`${pr.repo}:${pr.base}`) ?? null) : null
+  return pr => (sameRepo(pr) ? (byHead.get(`${pr.repo}:${pr.base}`) ?? null) : null)
+}
+
+/** The branch chains, the trees and the singles of the pull requests with no GitHub stack. */
+function branchGroups(prs: readonly PullRequest[]): Group[] {
+  const parentOf = parentsOf(prs)
   const children = new Map<string, PullRequest[]>()
   for (const pr of prs) {
     const parent = parentOf(pr)
-    if (parent) children.set(parent.id, [...(children.get(parent.id) ?? []), pr])
+    if (parent) add(children, parent.id, pr)
   }
+  return prs.filter(pr => parentOf(pr) === null).map(root => branchGroup(root, children))
+}
 
-  const groups: Group[] = []
-  for (const root of prs.filter(pr => parentOf(pr) === null)) {
-    const all: Member[] = []
-    const walk = (pr: PullRequest, depth: number, parent: string | null) => {
-      all.push(member(pr, depth, parent))
-      for (const child of children.get(pr.id) ?? []) walk(child, depth + 1, pr.id)
-    }
-    walk(root, 0, null)
-    const key = `${root.repo}@${root.head}#${root.number}`
-    if (all.length === 1) {
-      groups.push({
-        kind: 'single',
-        key,
-        repo: root.repo,
-        label: `#${root.number}`,
-        base: root.base,
-        size: 1,
-        members: all,
-        mergeLine: all[0]!.green ? root.number : null,
-      })
-    } else if (all.every(m => (children.get(m.pr.id) ?? []).length <= 1)) {
-      groups.push(
-        linear(
-          'chain',
-          key,
-          'Branch chain',
-          root.base,
-          all.length,
-          all.map(m => m.pr),
-        ),
-      )
-    } else {
-      groups.push({
-        kind: 'tree',
-        key,
-        repo: root.repo,
-        label: 'Branch tree',
-        base: root.base,
-        size: all.length,
-        members: all.reverse(),
-        mergeLine: null,
-      })
-    }
+/** The group of one pull request at the bottom, and each one above it. */
+function branchGroup(
+  root: PullRequest,
+  children: ReadonlyMap<string, readonly PullRequest[]>,
+): Group {
+  const all: Member[] = []
+  const walk = (pr: PullRequest, depth: number, parent: string | null) => {
+    all.push(member(pr, depth, parent))
+    for (const child of children.get(pr.id) ?? []) walk(child, depth + 1, pr.id)
   }
-  return groups
+  walk(root, 0, null)
+  const { repo, base, number } = root
+  const key = `${repo}@${root.head}#${number}`
+  const size = all.length
+  if (size === 1) {
+    const mergeLine = all[0]!.green ? number : null
+    return { kind: 'single', key, repo, label: `#${number}`, base, size, members: all, mergeLine }
+  }
+  if (all.every(m => (children.get(m.pr.id) ?? []).length <= 1)) {
+    const bottomUp = all.map(m => m.pr)
+    return linear({ kind: 'chain', key, label: 'Branch chain', base, size }, bottomUp)
+  }
+  const members = all.reverse()
+  return { kind: 'tree', key, repo, label: 'Branch tree', base, size, members, mergeLine: null }
 }
 
 function firstIn(prs: readonly PullRequest[], group: Group): string {

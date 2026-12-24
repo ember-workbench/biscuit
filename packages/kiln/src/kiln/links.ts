@@ -103,21 +103,19 @@ function readPage(raw: unknown): LinkedPage | undefined {
   const { title, kind, path } = raw
   if (!isString(title) || !isString(kind) || !isString(path)) return undefined
   const onePager = optional(raw['onePager'], isString)
-  if (onePager === false) return undefined
-  const tracker = raw['tracker'] ?? null
-  if (tracker !== null) {
-    if (!isPlainObject(tracker) || !isString(tracker['kind']) || !isHttpsUrl(tracker['url'])) {
-      return undefined
-    }
-    return {
-      title,
-      kind,
-      path,
-      onePager: onePager ?? null,
-      tracker: { kind: tracker['kind'], url: tracker['url'] },
-    }
+  const tracker = optional(raw['tracker'], isTrackerLink)
+  if (onePager === false || tracker === false) return undefined
+  return {
+    title,
+    kind,
+    path,
+    onePager: onePager ?? null,
+    tracker: tracker ? { kind: tracker.kind, url: tracker.url } : null,
   }
-  return { title, kind, path, onePager: onePager ?? null, tracker: null }
+}
+
+function isTrackerLink(value: unknown): value is { kind: string; url: string } {
+  return isPlainObject(value) && isString(value['kind']) && isHttpsUrl(value['url'])
 }
 
 /** A record with no inherited keys: a file can name an entry `constructor`. */
@@ -144,17 +142,26 @@ function readEntries<T>(
 function readTracker(raw: unknown): LinksFile['tracker'] {
   if (raw === null || raw === undefined) return null
   if (!isPlainObject(raw)) throw new Unreadable('tracker: not an object')
-  const kind = optional(raw['kind'], isString)
-  if (kind === false) throw new Unreadable('tracker.kind: not a string')
-  const space = optional(raw['space'], isString)
-  if (space === false) throw new Unreadable('tracker.space: not a string')
-  const issueUrl = optional(raw['issueUrl'], isHttpsUrl)
-  if (issueUrl === false) throw new Unreadable('tracker.issueUrl: not an https URL')
+  const kind = field(raw, 'kind', isString, 'not a string')
+  const space = field(raw, 'space', isString, 'not a string')
+  const issueUrl = field(raw, 'issueUrl', isHttpsUrl, 'not an https URL')
   return {
     ...(kind === undefined ? {} : { kind }),
     ...(space === undefined ? {} : { space }),
     ...(issueUrl === undefined ? {} : { issueUrl }),
   }
+}
+
+/** A field of the tracker. A wrong value refuses the whole file. */
+function field<T>(
+  raw: Record<string, unknown>,
+  name: string,
+  test: (value: unknown) => value is T,
+  problem: string,
+): T | undefined {
+  const value = optional(raw[name], test)
+  if (value === false) throw new Unreadable(`tracker.${name}: ${problem}`)
+  return value
 }
 
 /**
@@ -163,18 +170,7 @@ function readTracker(raw: unknown): LinksFile['tracker'] {
  * file.
  */
 export function parseLinks(text: string): LinksFile {
-  let value: unknown
-  try {
-    value = JSON.parse(text)
-  } catch {
-    throw new Error('links.json is not valid JSON.')
-  }
-  const version: unknown = isPlainObject(value) ? value['version'] : undefined
-  if (!isPlainObject(value) || version !== LINKS_VERSION) {
-    throw new Error(
-      `links.json has the version ${version === undefined ? 'none' : String(version)}. Kiln reads the version ${LINKS_VERSION}.`,
-    )
-  }
+  const value = versionOne(text)
   try {
     return {
       version: LINKS_VERSION,
@@ -191,6 +187,21 @@ export function parseLinks(text: string): LinksFile {
     }
     throw error
   }
+}
+
+/** The object of a links.json of the version 1. Throws for another text. */
+function versionOne(text: string): Record<string, unknown> {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    throw new Error('links.json is not valid JSON.')
+  }
+  const version: unknown = isPlainObject(value) ? value['version'] : undefined
+  if (isPlainObject(value) && version === LINKS_VERSION) return value
+  throw new Error(
+    `links.json has the version ${version === undefined ? 'none' : String(version)}. Kiln reads the version ${LINKS_VERSION}.`,
+  )
 }
 
 // ───────────────────────────── The knowledge base of a repo ─────────────────────────────
@@ -269,26 +280,32 @@ export function repoDocs(files: {
   tree: string | null
   config: string | null
 }): RepoDocs {
-  const tree = parseJson(files.tree)
-  const published = emptyRecord<string>()
-  if (isPlainObject(tree) && isPlainObject(tree['published'])) {
-    for (const [key, entry] of Object.entries(tree['published'])) {
-      if (isPlainObject(entry) && isString(entry['url']) && /^https:\/\//.test(entry['url'])) {
-        published[key] = entry['url']
-      }
-    }
-  }
-  const config = parseJson(files.config)
-  const pagesUrl: unknown =
-    isPlainObject(config) && isPlainObject(config['tracker'])
-      ? config['tracker']['pagesUrl']
-      : undefined
+  const pagesUrl = dictOf(dictOf(parseJson(files.config))['tracker'])['pagesUrl']
   return {
     folder: files.folder,
     links: files.links,
-    published,
-    pagesUrl: isString(pagesUrl) && /^https:\/\//.test(pagesUrl) ? pagesUrl : null,
+    published: publishedPages(files.tree),
+    pagesUrl: isHttpsLink(pagesUrl) ? pagesUrl : null,
   }
+}
+
+function dictOf(value: unknown): Record<string, unknown> {
+  return isPlainObject(value) ? value : {}
+}
+
+/** A text that starts as an https link. */
+function isHttpsLink(value: unknown): value is string {
+  return isString(value) && /^https:\/\//.test(value)
+}
+
+/** The claude.ai link of each page of tree.json. */
+function publishedPages(tree: string | null): Record<string, string> {
+  const published = emptyRecord<string>()
+  for (const [key, entry] of Object.entries(dictOf(dictOf(parseJson(tree))['published']))) {
+    const { url } = dictOf(entry)
+    if (isHttpsLink(url)) published[key] = url
+  }
+  return published
 }
 
 /** The links of a repo from the files of the links query (`fromFiles` of load-links.ts). */
@@ -395,36 +412,46 @@ export function findIssue(
   keys: ReadonlySet<string>,
 ): FoundIssue | null {
   const alternatives = [...keys].map(escape).join('|')
-  if (alternatives) {
-    const named = new RegExp(`(?<![A-Za-z0-9])(${alternatives})-(\\d+)(?!\\d)`, 'i')
-    for (const [source, text] of [
-      ['branch', pr.head],
-      ['title', pr.title],
-    ] as const) {
-      const match = named.exec(text)
-      if (match) return { id: `${match[1]!.toUpperCase()}-${match[2]}`, source, quote: text }
-    }
-  }
+  return (alternatives ? namedIssue(pr, alternatives) : null) ?? magicIssue(pr, alternatives)
+}
 
+/** An issue ID in the branch name, else in the title. */
+function namedIssue(
+  pr: Pick<PullRequest, 'head' | 'title'>,
+  alternatives: string,
+): FoundIssue | null {
+  const named = new RegExp(`(?<![A-Za-z0-9])(${alternatives})-(\\d+)(?!\\d)`, 'i')
+  for (const [source, text] of [
+    ['branch', pr.head],
+    ['title', pr.title],
+  ] as const) {
+    const match = named.exec(text)
+    if (match) return { id: `${match[1]!.toUpperCase()}-${match[2]}`, source, quote: text }
+  }
+  return null
+}
+
+/** The first issue after a magic word in the description. */
+function magicIssue(
+  pr: Pick<PullRequest, 'repo' | 'body'>,
+  alternatives: string,
+): FoundIssue | null {
   const words = [...MAGIC_WORDS]
     .sort((a, b) => b.length - a.length)
     .map(word => escape(word).replace(/ /g, '\\s+'))
     .join('|')
+  // With no known key, the group matches nothing.
   const ids = [
-    ...(alternatives ? [`(${alternatives})-(\\d+)(?!\\d)`] : []),
+    `(${alternatives || '(?!)'})-(\\d+)(?!\\d)`,
     '([A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+)?#(\\d+)(?!\\d)',
   ].join('|')
   // One run of spaces has one way to match, so a long run stays fast.
-  const magic = new RegExp(`(?<![A-Za-z])(?:${words})\\s*(?::\\s*)?\\[?(?:${ids})`, 'gi')
-  for (const match of pr.body.matchAll(magic)) {
-    // With no known key, the pattern has only the two groups of a GitHub issue.
-    const [quote, key, number, repo, issue] = alternatives
-      ? match
-      : [match[0], undefined, undefined, match[1], match[2]]
-    const id = key ? `${key.toUpperCase()}-${number}` : `${repo ?? pr.repo}#${issue}`
-    return { id, source: 'description', quote: quote.replace(/\s+/g, ' ') }
-  }
-  return null
+  const magic = new RegExp(`(?<![A-Za-z])(?:${words})\\s*(?::\\s*)?\\[?(?:${ids})`, 'i')
+  const match = magic.exec(pr.body)
+  if (!match) return null
+  const [quote, key, number, repo, issue] = match
+  const id = key ? `${key.toUpperCase()}-${number}` : `${repo ?? pr.repo}#${issue}`
+  return { id, source: 'description', quote: quote.replace(/\s+/g, ' ') }
 }
 
 // ───────────────────────────── The links of a pull request ─────────────────────────────
@@ -495,36 +522,39 @@ export function prLinks(
   const found = findIssue(pr, keys)
   if (repo.state === 'none') {
     const issue = found ? { ...found, url: issueUrl(found.id, null, []) } : null
-    return { issue, items: [], adrs: [], project: null, gap: 'no-knowledge-base' }
+    return withoutItems(issue, 'no-knowledge-base')
   }
   const { docs } = repo
-  if (!found) return { issue: null, items: [], adrs: [], project: null, gap: 'no-issue' }
+  if (!found) return withoutItems(null, 'no-issue')
 
   const keysOfItems = (docs.links.issues[found.id] ?? []).filter(key => docs.links.items[key])
   const linked = keysOfItems.map(key => docs.links.items[key]!)
   const issue = { ...found, url: issueUrl(found.id, docs, linked) }
-  if (keysOfItems.length === 0) {
-    return { issue, items: [], adrs: [], project: null, gap: 'not-in-plan' }
-  }
+  if (keysOfItems.length === 0) return withoutItems(issue, 'not-in-plan')
 
-  const items = keysOfItems.map((key, i): ItemLink => {
-    const [prd = '', id = ''] = key.split('#')
-    const item = linked[i]!
-    return {
-      key,
-      id,
-      title: item.title,
-      reqs: [...item.reqs],
-      decisions: [...item.decisions],
-      url: pageUrl(docs, prd, id),
-      prd: pageLink(docs, prd),
-    }
-  })
+  const items = keysOfItems.map((key, i) => itemLink(docs, key, linked[i]!))
   const adrs = [...new Set(linked.flatMap(item => item.adrs))].map(key => ({
     ...pageLink(docs, key),
     label: `ADR-${/^adr\/(\d+)/.exec(key)?.[1] ?? key}`,
   }))
   return { issue, items, adrs, project: projectOf(docs, items[0]!.prd.key), gap: null }
+}
+
+function withoutItems(issue: PrLinks['issue'], gap: Gap): PrLinks {
+  return { issue, items: [], adrs: [], project: null, gap }
+}
+
+function itemLink(docs: RepoDocs, key: string, item: LinkedItem): ItemLink {
+  const [prd = '', id = ''] = key.split('#')
+  return {
+    key,
+    id,
+    title: item.title,
+    reqs: [...item.reqs],
+    decisions: [...item.decisions],
+    url: pageUrl(docs, prd, id),
+    prd: pageLink(docs, prd),
+  }
 }
 
 export interface PlanLine {
@@ -541,9 +571,9 @@ export function planLines(all: readonly (PrLinks | null)[]): PlanLine[] {
     string,
     { prd: PageLink; items: { id: string; url: string | null }[]; project: PrLinks['project'] }
   >()
-  for (const links of all) {
-    for (const item of links?.items ?? []) {
-      const line = lines.get(item.prd.key) ?? { prd: item.prd, items: [], project: links!.project }
+  for (const { items, project } of all.filter(links => links !== null && links !== undefined)) {
+    for (const item of items) {
+      const line = lines.get(item.prd.key) ?? { prd: item.prd, items: [], project }
       if (!line.items.some(i => i.id === item.id)) line.items.push({ id: item.id, url: item.url })
       lines.set(item.prd.key, line)
     }

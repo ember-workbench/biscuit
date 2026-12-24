@@ -1,6 +1,12 @@
 import type { Json, MirrorRecord, NativeType, RecordRef } from '@biscuit-ts/core'
 import { pullRef } from '@biscuit-ts/github/base'
-import { signalWords, type Group, type GroupKind, type Signals } from './kiln/groups.js'
+import {
+  signalWords,
+  type Group,
+  type GroupKind,
+  type Member,
+  type Signals,
+} from './kiln/groups.js'
 import {
   GAP_LABELS,
   pageUrl,
@@ -167,67 +173,75 @@ export interface StackViewOptions {
   }
 }
 
-export function stackView(group: Group, options: StackViewOptions): StackView {
-  const numberOf = new Map(group.members.map(member => [member.pr.id, member.pr.number]))
-  const all = options.links
-    ? group.members.map(member =>
-        prLinks(member.pr, options.links!.repos.get(member.pr.repo), options.links!.keys),
-      )
-    : undefined
-  const pullRequests = group.members.map((member, index): StackPullRequest => {
-    const { pr } = member
-    const links = all?.[index]
-    return {
-      ref: pullRef(pr.repo, pr.number),
-      number: pr.number,
-      title: pr.title,
-      url: pr.url,
-      kilnUrl: kilnUrl(pr.repo, pr.number, options.appUrl),
-      author: pr.author,
-      head: pr.head,
-      base: pr.base,
-      isDraft: pr.isDraft,
-      reviewDecision: pr.reviewDecision,
-      checks: pr.checks,
-      mergeable: pr.mergeable,
-      mergeStateStatus: pr.mergeStateStatus,
-      behindBy: pr.behindBy,
-      signals: member.signals,
-      words: signalWords(member.signals),
-      green: member.green,
-      depth: member.depth,
-      parent: member.parent === null ? null : (numberOf.get(member.parent) ?? null),
-      updatedAt: pr.updatedAt ?? null,
-      ...(links === undefined ? {} : { links: links && withGapLabel(links) }),
-    }
-  })
+function pullRequestView(
+  { pr, signals, green, depth, parent }: Member,
+  numberOf: ReadonlyMap<string, number>,
+  appUrl: string | undefined,
+): StackPullRequest {
+  return {
+    ref: pullRef(pr.repo, pr.number),
+    number: pr.number,
+    title: pr.title,
+    url: pr.url,
+    kilnUrl: kilnUrl(pr.repo, pr.number, appUrl),
+    author: pr.author,
+    head: pr.head,
+    base: pr.base,
+    isDraft: pr.isDraft,
+    reviewDecision: pr.reviewDecision,
+    checks: pr.checks,
+    mergeable: pr.mergeable,
+    mergeStateStatus: pr.mergeStateStatus,
+    behindBy: pr.behindBy,
+    signals,
+    words: signalWords(signals),
+    green,
+    depth,
+    parent: parent === null ? null : (numberOf.get(parent) ?? null),
+    updatedAt: pr.updatedAt ?? null,
+  }
+}
+
+function rollupOf(pullRequests: readonly StackPullRequest[]): StackRollup {
   const count = (test: (pr: StackPullRequest) => boolean) => pullRequests.filter(test).length
+  return {
+    pullRequests: pullRequests.length,
+    green: count(pr => pr.green),
+    allGreen: pullRequests.every(pr => pr.green),
+    drafts: count(pr => pr.signals.state === 'draft'),
+    needsRestack: count(pr => pr.signals.restack === 'needed'),
+    restackUnknown: count(pr => pr.signals.restack === 'unknown'),
+    checksFailing: count(pr => pr.signals.checks === 'fail'),
+    checksRunning: count(pr => pr.signals.checks === 'running'),
+    changesRequested: count(pr => pr.signals.review === 'changes'),
+    reviewRequired: count(pr => pr.signals.review === 'required'),
+    conflicts: count(pr => pr.signals.state === 'conflict'),
+  }
+}
+
+export function stackView(group: Group, { list, appUrl, links }: StackViewOptions): StackView {
+  const { key, kind, repo, label, base, size, mergeLine, members } = group
+  const numberOf = new Map(members.map(({ pr }) => [pr.id, pr.number]))
+  const plans = links && members.map(({ pr }) => prLinks(pr, links.repos.get(pr.repo), links.keys))
+  const pullRequests = members.map((member, index): StackPullRequest => {
+    const view = pullRequestView(member, numberOf, appUrl)
+    const plan = plans?.[index]
+    return plan === undefined ? view : { ...view, links: plan && withGapLabel(plan) }
+  })
   const times = pullRequests.flatMap(pr => (pr.updatedAt ? [pr.updatedAt] : [])).sort()
   return {
     id: stackId(group),
-    key: group.key,
-    kind: group.kind,
-    repo: group.repo,
-    label: group.label,
-    base: group.base,
-    size: group.size,
-    mergeLine: group.mergeLine,
-    list: options.list,
-    rollup: {
-      pullRequests: pullRequests.length,
-      green: count(pr => pr.green),
-      allGreen: pullRequests.every(pr => pr.green),
-      drafts: count(pr => pr.signals.state === 'draft'),
-      needsRestack: count(pr => pr.signals.restack === 'needed'),
-      restackUnknown: count(pr => pr.signals.restack === 'unknown'),
-      checksFailing: count(pr => pr.signals.checks === 'fail'),
-      checksRunning: count(pr => pr.signals.checks === 'running'),
-      changesRequested: count(pr => pr.signals.review === 'changes'),
-      reviewRequired: count(pr => pr.signals.review === 'required'),
-      conflicts: count(pr => pr.signals.state === 'conflict'),
-    },
+    key,
+    kind,
+    repo,
+    label,
+    base,
+    size,
+    mergeLine,
+    list,
+    rollup: rollupOf(pullRequests),
     pullRequests,
-    ...(all ? { planLines: planLines(all) } : {}),
+    ...(plans ? { planLines: planLines(plans) } : {}),
     updatedAt: times.at(-1) ?? null,
   }
 }
@@ -305,6 +319,35 @@ export interface LinkView extends LinkedItem {
   readonly pullRequests: readonly LinkedPullRequest[]
 }
 
+/** Adds an item to the list of a key. */
+function addTo<T>(lists: Map<string, T[]>, key: string, item: T): void {
+  const list = lists.get(key)
+  if (list) list.push(item)
+  else lists.set(key, [item])
+}
+
+/** The pull requests of the repo that name each item, by the key of the item. */
+function pullsByItem(
+  repo: string,
+  docs: RepoDocs,
+  pullRequests: readonly PullRequest[],
+  keys: ReadonlySet<string>,
+): Map<string, LinkedPullRequest[]> {
+  const pullsOf = new Map<string, LinkedPullRequest[]>()
+  const state: RepoLinks = { state: 'ok', docs }
+  for (const pr of pullRequests) {
+    if (pr.repo.toLowerCase() !== repo.toLowerCase()) continue
+    const links = prLinks(pr, state, keys)
+    if (!links?.issue) continue
+    const { id: issue } = links.issue
+    const { number, title, url } = pr
+    for (const item of links.items) {
+      addTo(pullsOf, item.key, { ref: pullRef(pr.repo, number), number, title, url, issue })
+    }
+  }
+  return pullsOf
+}
+
 /** The items of the links.json of one repo, with the pull requests that name them. */
 export function linkViews(
   repo: string,
@@ -314,27 +357,9 @@ export function linkViews(
 ): LinkView[] {
   const issuesOf = new Map<string, string[]>()
   for (const [issue, itemKeys] of Object.entries(docs.links.issues)) {
-    for (const key of itemKeys) issuesOf.set(key, [...(issuesOf.get(key) ?? []), issue])
+    for (const key of itemKeys) addTo(issuesOf, key, issue)
   }
-  const pullsOf = new Map<string, LinkedPullRequest[]>()
-  const state: RepoLinks = { state: 'ok', docs }
-  for (const pr of pullRequests) {
-    if (pr.repo.toLowerCase() !== repo.toLowerCase()) continue
-    const links = prLinks(pr, state, keys)
-    if (!links?.issue) continue
-    for (const item of links.items) {
-      pullsOf.set(item.key, [
-        ...(pullsOf.get(item.key) ?? []),
-        {
-          ref: pullRef(pr.repo, pr.number),
-          number: pr.number,
-          title: pr.title,
-          url: pr.url,
-          issue: links.issue.id,
-        },
-      ])
-    }
-  }
+  const pullsOf = pullsByItem(repo, docs, pullRequests, keys)
   return Object.entries(docs.links.items).map(([key, item]): LinkView => {
     const [prd = '', id = ''] = key.split('#')
     return {
@@ -357,15 +382,17 @@ export function linkViews(
  */
 export function linkRecord(view: LinkView): MirrorRecord {
   const title = view.item ? `${view.item} ${view.title}` : view.title
+  const line = (name: string, values: readonly string[]): string[] =>
+    values.length > 0 ? [`${name}: ${values.join(', ')}`] : []
   const text = [
     title,
     `Plan: ${view.prd.title}${view.prd.url ? ` ${view.prd.url}` : ''}`,
-    ...(view.issues.length > 0 ? [`Issues: ${view.issues.join(', ')}`] : []),
-    ...(view.issue ? [`Issue: ${view.issue}`] : []),
-    ...(view.reqs.length > 0 ? [`Covers: ${view.reqs.join(', ')}`] : []),
-    ...(view.decisions.length > 0 ? [`Decisions: ${view.decisions.join(', ')}`] : []),
-    ...(view.adrs.length > 0 ? [`ADRs: ${view.adrs.join(', ')}`] : []),
-    ...(view.depends.length > 0 ? [`Depends on: ${view.depends.join(', ')}`] : []),
+    ...line('Issues', view.issues),
+    ...line('Issue', view.issue ? [view.issue] : []),
+    ...line('Covers', view.reqs),
+    ...line('Decisions', view.decisions),
+    ...line('ADRs', view.adrs),
+    ...line('Depends on', view.depends),
     ...view.pullRequests.map(pr => `Pull request #${pr.number} ${pr.title} ${pr.url}`),
   ].join('\n')
   return {
