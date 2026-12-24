@@ -375,4 +375,15 @@ describe('text that a repo or a contributor writes', () => {
       expect(findIssue(pr({ number: 1, body: text }), new Set(['LAT']))?.id, text).toBe('LAT-1')
     }
   })
+
+  it('finds no item, no page and no link with the name of an Object.prototype member', () => {
+    const file = latticeLinks()
+    file.issues['LAT-41'] = ['constructor', 'toString#WI-1']
+    const repo = lattice(file)
+
+    const links = prLinks(pr({ number: 1, title: 'LAT-41' }), repo, new Set(['LAT']))
+
+    expect(links?.gap).toBe('not-in-plan')
+    expect(repo.state === 'ok' && pageUrl(repo.docs, 'constructor')).toBeNull()
+  })
 })

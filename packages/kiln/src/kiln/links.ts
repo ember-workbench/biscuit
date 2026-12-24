@@ -120,6 +120,11 @@ function readPage(raw: unknown): LinkedPage | undefined {
   return { title, kind, path, onePager: onePager ?? null, tracker: null }
 }
 
+/** A record with no inherited keys: a file can name an entry `constructor`. */
+function emptyRecord<T>(): Record<string, T> {
+  return Object.create(null) as Record<string, T>
+}
+
 /** A record of entries. A bad entry is dropped, and the others stay. */
 function readEntries<T>(
   name: string,
@@ -128,7 +133,7 @@ function readEntries<T>(
 ): Record<string, T> {
   if (raw === undefined || raw === null) throw new Unreadable(`${name}: required`)
   if (!isPlainObject(raw)) throw new Unreadable(`${name}: not an object`)
-  const out: Record<string, T> = {}
+  const out = emptyRecord<T>()
   for (const [key, value] of Object.entries(raw)) {
     const item = read(value)
     if (item !== undefined) out[key] = item
@@ -265,7 +270,7 @@ export function repoDocs(files: {
   config: string | null
 }): RepoDocs {
   const tree = parseJson(files.tree)
-  const published: Record<string, string> = {}
+  const published = emptyRecord<string>()
   if (isPlainObject(tree) && isPlainObject(tree['published'])) {
     for (const [key, entry] of Object.entries(tree['published'])) {
       if (isPlainObject(entry) && isString(entry['url']) && /^https:\/\//.test(entry['url'])) {
