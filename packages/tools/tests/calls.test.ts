@@ -115,6 +115,18 @@ describe('the calls of an action', () => {
     ])
   })
 
+  it('limits a result to 100000 bytes, and hides a credential, when no option says so', async () => {
+    const answer = { run: { status: 'done', output: { token: 'abc', body: 'x'.repeat(100_000) } } }
+    const { truncated, text } = await setup({ actions: ['acme.get'] }, answer).run('acme_get')
+    expect(truncated).toBe(true)
+    expect(text).toContain('[redacted]')
+    const open = setup({ actions: ['acme.get'], maxResultBytes: 0, redactSecrets: false }, answer)
+    expect(await open.run('acme_get')).toMatchObject({
+      truncated: false,
+      structured: { data: { token: 'abc' } },
+    })
+  })
+
   it('gives the rate limit, and cuts a list by its items', async () => {
     const output = Array.from({ length: 50 }, (_, id) => ({ id }))
     const rateLimit = { remaining: 1 }
