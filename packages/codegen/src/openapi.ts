@@ -443,8 +443,8 @@ class OpenApiReader {
             isDict(option) &&
             Object.keys(option).every(name => CONSTRAINT.has(name)) &&
             option['additionalProperties'] !== false &&
-            !Object.keys(isDict(option['properties']) ? option['properties'] : {}).some(
-              name => name in taken,
+            !Object.keys(isDict(option['properties']) ? option['properties'] : {}).some(name =>
+              Object.hasOwn(taken, name),
             ),
         )
       if (!plain) return undefined
@@ -454,9 +454,11 @@ class OpenApiReader {
     if (keys.some(key => !HOISTABLE.has(key))) return undefined
     const properties = schema['properties']
     const names = Object.keys(properties)
-    if (names.length === 0 || names.some(name => name in taken)) return undefined
+    if (names.length === 0 || names.some(name => Object.hasOwn(taken, name))) return undefined
     const required = is.array(schema['required'])
-      ? schema['required'].filter((name): name is string => is.string(name) && name in properties)
+      ? schema['required'].filter(
+          (name): name is string => is.string(name) && Object.hasOwn(properties, name),
+        )
       : []
     return { properties, required, additional: schema['additionalProperties'], rules, uri }
   }

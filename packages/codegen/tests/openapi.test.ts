@@ -341,6 +341,26 @@ describe('input', () => {
     expect(Object.keys(op.input['properties'] as Doc)).toEqual(['state', 'assignees'])
   })
 
+  it('hoists a property that has the name of an Object.prototype member', () => {
+    const op = one({
+      '/things': {
+        post: {
+          requestBody: jsonBody({
+            type: 'object',
+            properties: { constructor: { type: 'string' }, name: { type: 'string' } },
+            required: ['constructor', 'toString', 'name'],
+            anyOf: [{ required: ['name'], properties: { valueOf: { type: 'string' } } }],
+          }),
+          responses: ok,
+        },
+      },
+    })
+    expect(op.bodyKey).toBeUndefined()
+    expect(op.params).toEqual({ constructor: 'body', name: 'body' })
+    expect(op.input['required']).toEqual(['constructor', 'name'])
+    expect(op.input['anyOf']).toHaveLength(1)
+  })
+
   it('drops the second of two parameters with one name, and tells the caller', () => {
     const warnings: string[] = []
     const op = one(
