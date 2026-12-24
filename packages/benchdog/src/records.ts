@@ -46,20 +46,27 @@ export function flagUrl(dashboardUrl: string, key: string): string {
   return `${dashboardUrl.replace(/\/+$/, '')}/#/flags/${encodeURIComponent(key)}`
 }
 
+/** The state, the type, the owner and the tags of a flag, in words. */
+function* flagWords({ enabled, type, owner, tags }: Obj): Generator<string> {
+  if (isBoolean(enabled)) yield enabled ? 'enabled' : 'disabled'
+  if (isString(type)) yield `type ${type}`
+  if (isString(owner)) yield `owner ${owner}`
+  if (isArray(tags) && tags.length > 0) yield `tags ${tags.join(', ')}`
+}
+
+/** Who gets a flag, in words. */
+function* gateWords(gates: Obj): Generator<string> {
+  const { percentageOfActors, percentageOfTime, groups } = gates
+  if (isNumber(percentageOfActors)) yield `${percentageOfActors}% of actors`
+  if (isNumber(percentageOfTime)) yield `${percentageOfTime}% of time`
+  if (isArray(groups) && groups.length > 0) yield `groups ${groups.join(', ')}`
+}
+
 /** A short line for search: the state of the flag in words. */
 function flagText(environment: string, flag: Obj): string {
-  const key = String(flag.key)
-  const parts = [`Flag ${key} in ${environment}`]
-  if (isBoolean(flag.enabled)) parts.push(flag.enabled ? 'enabled' : 'disabled')
-  if (isString(flag.type)) parts.push(`type ${flag.type}`)
-  if (isString(flag.owner)) parts.push(`owner ${flag.owner}`)
-  if (isArray(flag.tags) && flag.tags.length > 0) parts.push(`tags ${flag.tags.join(', ')}`)
   const gates = isPlainObject(flag.gates) ? flag.gates : {}
-  if (isNumber(gates.percentageOfActors)) parts.push(`${gates.percentageOfActors}% of actors`)
-  if (isNumber(gates.percentageOfTime)) parts.push(`${gates.percentageOfTime}% of time`)
-  if (isArray(gates.groups) && gates.groups.length > 0)
-    parts.push(`groups ${gates.groups.join(', ')}`)
-  return parts.join('. ')
+  const head = `Flag ${String(flag.key)} in ${environment}`
+  return [head, ...flagWords(flag), ...gateWords(gates)].join('. ')
 }
 
 /** One flag of one environment. `flag` is the flag as `GET /environments/{env}/flags` gives it. */
@@ -135,19 +142,28 @@ export function isAuditEntry(value: unknown): value is Obj & {
   )
 }
 
+/** The flag or the segment that an entry names. */
+function targetOf({ flag, segment }: Obj): string {
+  if (isString(flag)) return flag
+  return isString(segment) ? segment : ''
+}
+
+function reasonText({ reason }: Obj): string {
+  return isString(reason) && reason !== '' ? `. Reason: ${reason}` : ''
+}
+
 /** One line for a person: who, what, where, why. The same words as `describeEntry` of Benchdog. */
 export function describeEntry(entry: Obj): string {
   const actor = isPlainObject(entry.actor) ? entry.actor : {}
   const who = isString(actor.name) ? actor.name : String(actor.id ?? 'unknown')
-  const what = isString(entry.flag) ? entry.flag : isString(entry.segment) ? entry.segment : ''
-  const why = isString(entry.reason) && entry.reason !== '' ? `. Reason: ${entry.reason}` : ''
-  return `${who}: ${String(entry.action)} ${what} in ${String(entry.environment)}${why}`
+  const what = targetOf(entry)
+  return `${who}: ${String(entry.action)} ${what} in ${String(entry.environment)}${reasonText(entry)}`
 }
 
 /** One entry of the audit hash chain. The id is `<environment>/<seq>`. */
 export function auditEntryToRecord(entry: Obj): MirrorRecord {
   const environment = String(entry.environment)
-  const what = isString(entry.flag) ? entry.flag : isString(entry.segment) ? entry.segment : ''
+  const what = targetOf(entry)
   const at = iso(entry.at)
   return {
     connector: CONNECTOR,
@@ -161,18 +177,21 @@ export function auditEntryToRecord(entry: Obj): MirrorRecord {
   }
 }
 
+/** The operation and the target that an approval asks for. */
+function wantedChange(change: Obj): [operation: string, target: string] {
+  const { operation, kind, key, name } = change
+  const flag = isPlainObject(change.flag) ? change.flag.key : undefined
+  const target = [key, flag, name].find(isString) ?? ''
+  return [isString(operation) ? operation : String(kind ?? 'change'), target]
+}
+
 /**
  * An approval request of Benchdog. The OpenAPI document says `change` is
  * `{ operation, key, body }`. The code stores `{ kind, flag | key | name }`. Both are read.
  */
 export function approvalToRecord(approval: Obj): MirrorRecord {
   const environment = String(approval.environment)
-  const change = isPlainObject(approval.change) ? approval.change : {}
-  const operation = isString(change.operation) ? change.operation : String(change.kind ?? 'change')
-  const flag = isPlainObject(change.flag) ? change.flag.key : undefined
-  const target = [change.key, flag, change.name].find(isString) ?? ''
-  const reason =
-    isString(approval.reason) && approval.reason !== '' ? `. Reason: ${approval.reason}` : ''
+  const [operation, target] = wantedChange(isPlainObject(approval.change) ? approval.change : {})
   const at = iso(approval.requestedAt)
   return {
     connector: CONNECTOR,
@@ -180,7 +199,7 @@ export function approvalToRecord(approval: Obj): MirrorRecord {
     id: String(approval.id),
     data: approval as Json,
     title: `${operation} ${target}`.trim(),
-    text: `${String(approval.requestedBy)} asks for ${operation} ${target} in ${environment} (${String(approval.state)})${reason}`,
+    text: `${String(approval.requestedBy)} asks for ${operation} ${target} in ${environment} (${String(approval.state)})${reasonText(approval)}`,
     scope: environment,
     ...(at ? { updatedAt: at } : {}),
   }
@@ -200,6 +219,31 @@ export function environmentToRecord(environment: Obj): MirrorRecord {
   }
 }
 
+/** The change of a flag: the new flag, a delete, or a new read. */
+function flagChange(entry: Obj, environment: string, key: string, options: RecordOptions): Change {
+  if (isPlainObject(entry.after)) {
+    return { op: 'upsert', record: flagToRecord(environment, { ...entry.after, key }, options) }
+  }
+  const gone = entry.action === 'flag.delete' || isPlainObject(entry.before)
+  return { op: gone ? 'delete' : 'refetch', ref: ref('flag', scopedId(environment, key)) }
+}
+
+/** The change of a segment: the new expression, or a delete. */
+function segmentChange(
+  { after }: Obj,
+  environment: string,
+  name: string,
+  options: RecordOptions,
+): Change {
+  if (!isPlainObject(after) || !('expression' in after)) {
+    return { op: 'delete', ref: ref('segment', scopedId(environment, name)) }
+  }
+  return {
+    op: 'upsert',
+    record: segmentToRecord(environment, name, after.expression, options),
+  }
+}
+
 /**
  * The changes of the mirror that one audit entry gives: the affected flag or segment.
  *
@@ -209,34 +253,10 @@ export function environmentToRecord(environment: Obj): MirrorRecord {
  */
 export function entryChanges(entry: unknown, options: RecordOptions = {}): Change[] {
   if (!isAuditEntry(entry)) return []
-  const { environment } = entry
+  const { environment, flag, segment } = entry
   const updatedAt = iso(entry.at)
   const recordOptions = { ...options, ...(updatedAt ? { updatedAt } : {}) }
-  const after = isPlainObject(entry.after) ? entry.after : undefined
-  const before = isPlainObject(entry.before) ? entry.before : undefined
-  if (isString(entry.flag) && entry.flag !== '') {
-    const target = ref('flag', scopedId(environment, entry.flag))
-    if (after) {
-      return [
-        {
-          op: 'upsert',
-          record: flagToRecord(environment, { ...after, key: entry.flag }, recordOptions),
-        },
-      ]
-    }
-    if (entry.action === 'flag.delete' || before) return [{ op: 'delete', ref: target }]
-    return [{ op: 'refetch', ref: target }]
-  }
-  if (isString(entry.segment) && entry.segment !== '') {
-    if (after && 'expression' in after) {
-      return [
-        {
-          op: 'upsert',
-          record: segmentToRecord(environment, entry.segment, after.expression, recordOptions),
-        },
-      ]
-    }
-    return [{ op: 'delete', ref: ref('segment', scopedId(environment, entry.segment)) }]
-  }
-  return []
+  if (isString(flag) && flag !== '') return [flagChange(entry, environment, flag, recordOptions)]
+  if (!isString(segment) || segment === '') return []
+  return [segmentChange(entry, environment, segment, recordOptions)]
 }
