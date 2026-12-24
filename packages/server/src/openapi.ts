@@ -1,7 +1,7 @@
 // The OpenAPI document. It is made from the route table, so it cannot differ from the handler.
 import type { JsonSchema } from '@biscuit-ts/core'
 import { PROBLEMS } from './problem.js'
-import { routes, type Route } from './routes.js'
+import { routes, type Route, type RouteParam, type RouteResponse } from './routes.js'
 import { components } from './schemas.js'
 
 export interface OpenApiOptions {
@@ -15,57 +15,67 @@ const problemResponse = (description: string): JsonSchema => ({
   content: { 'application/problem+json': { schema: { $ref: '#/components/schemas/Problem' } } },
 })
 
-function operation(route: Route): JsonSchema {
+function responseOf({ description, schema, contentType }: RouteResponse): JsonSchema {
+  if (!schema && !contentType) return { description }
+  return {
+    description,
+    content: { [contentType ?? 'application/json']: { schema: schema ?? { type: 'string' } } },
+  }
+}
+
+function parameterOf(param: RouteParam): JsonSchema {
+  return {
+    name: param.name,
+    in: param.in,
+    required: param.in === 'path',
+    description: param.description,
+    schema: param.schema ?? { type: 'string' },
+  }
+}
+
+function requestBodyOf(body: NonNullable<Route['body']>): JsonSchema {
+  return {
+    required: body.required === true || body.raw === true,
+    content: body.raw
+      ? { '*/*': { schema: { type: 'string', description: 'The exact bytes.' } } }
+      : { 'application/json': { schema: body.schema ?? { type: 'object' } } },
+  }
+}
+
+function responsesOf(route: Route): Record<string, JsonSchema> {
   const responses: Record<string, JsonSchema> = {}
   for (const [status, response] of Object.entries(route.responses)) {
-    responses[status] = {
-      description: response.description,
-      ...(response.schema || response.contentType
-        ? {
-            content: {
-              [response.contentType ?? 'application/json']: {
-                schema: response.schema ?? { type: 'string' },
-              },
-            },
-          }
-        : {}),
-    }
+    responses[status] = responseOf(response)
   }
   if (route.auth !== 'signature') {
     responses.default = problemResponse('A problem. `code` says which one.')
   }
-  const body = route.body
+  return responses
+}
+
+function operation(route: Route): JsonSchema {
+  const { description, params, body } = route
   return {
     operationId: route.id,
     tags: [route.tag],
     summary: route.summary,
-    ...(route.description === undefined ? {} : { description: route.description }),
+    ...(description === undefined ? {} : { description }),
     ...(route.auth === 'caller' ? {} : { security: [] }),
     'x-biscuit-auth': route.auth,
-    ...(route.params
-      ? {
-          parameters: route.params.map(param => ({
-            name: param.name,
-            in: param.in,
-            required: param.in === 'path',
-            description: param.description,
-            schema: param.schema ?? { type: 'string' },
-          })),
-        }
-      : {}),
-    ...(body
-      ? {
-          requestBody: {
-            required: body.required === true || body.raw === true,
-            content: body.raw
-              ? { '*/*': { schema: { type: 'string', description: 'The exact bytes.' } } }
-              : { 'application/json': { schema: body.schema ?? { type: 'object' } } },
-          },
-        }
-      : {}),
-    responses,
+    ...(params ? { parameters: params.map(parameterOf) } : {}),
+    ...(body ? { requestBody: requestBodyOf(body) } : {}),
+    responses: responsesOf(route),
   }
 }
+
+const securitySchemes = (): JsonSchema => ({
+  hostApp: {
+    type: 'http',
+    scheme: 'bearer',
+    description:
+      'A placeholder. The host app picks the scheme: a session cookie, a bearer token or a key.',
+  },
+})
 
 /** The OpenAPI 3.1 document of the API. The Rails and Django clients are written from it. */
 export function openApiDocument(options: OpenApiOptions = {}): JsonSchema {
@@ -89,14 +99,7 @@ export function openApiDocument(options: OpenApiOptions = {}): JsonSchema {
     security: [{ hostApp: [] }],
     paths,
     components: {
-      securitySchemes: {
-        hostApp: {
-          type: 'http',
-          scheme: 'bearer',
-          description:
-            'A placeholder. The host app picks the scheme: a session cookie, a bearer token or a key.',
-        },
-      },
+      securitySchemes: securitySchemes(),
       schemas: components,
     },
     'x-biscuit-problems': Object.fromEntries(

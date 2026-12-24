@@ -39,6 +39,14 @@ function bytesOf(value: unknown): Buffer | undefined {
   return undefined
 }
 
+/** For the JSON routes, the parsed value is enough. */
+function bytesOfParsed({ body, headers }: ExpressLikeRequest): Buffer | undefined {
+  if (is.nullOrUndefined(body)) return undefined
+  // A parser gives `{}` to a request with no body.
+  if (is.emptyObject(body) && headers['content-length'] === undefined) return undefined
+  return Buffer.from(JSON.stringify(body), 'utf8')
+}
+
 /**
  * Finds the body. `'lost'` means: a parser read a webhook body, and the exact bytes are gone.
  * A signature covers the exact bytes, so the adapter never builds them again from parsed JSON.
@@ -56,12 +64,7 @@ async function bodyOf(
   if (parsed) return parsed
   const path = (originalUrl(request).split('?')[0] ?? '').slice(handler.basePath.length)
   if (path.startsWith('/webhooks/')) return 'lost'
-  // For the JSON routes, the parsed value is enough.
-  if (request.body === undefined || request.body === null) return undefined
-  if (is.emptyObject(request.body) && request.headers['content-length'] === undefined) {
-    return undefined
-  }
-  return Buffer.from(JSON.stringify(request.body), 'utf8')
+  return bytesOfParsed(request)
 }
 
 /**

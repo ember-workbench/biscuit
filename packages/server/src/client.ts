@@ -143,49 +143,43 @@ function search(params: Record<string, string | number | undefined>): string {
   return text === '' ? '' : `?${text}`
 }
 
-export function createClient(options: ClientOptions): BiscuitClient {
-  const base = options.baseUrl.replace(/\/+$/, '')
-  // `fetch` must keep its `this` in a browser.
-  const send: typeof fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
+/** The problem of an answer. `undefined`: the answer is no problem document. */
+async function problemIn(response: Response): Promise<Problem | undefined> {
+  try {
+    const parsed = (await response.json()) as Partial<Problem> | null
+    if (parsed?.code === undefined || parsed.title === undefined) return undefined
+    return parsed as Problem
+  } catch {
+    return undefined
+  }
+}
 
-  async function headersOf(extra?: Record<string, string>): Promise<Record<string, string>> {
+/** Sends one request, and gives the parsed answer. Throws for each answer that is not 2xx. */
+type Call = <T>(method: string, path: string, body?: unknown) => Promise<T>
+
+function callWith(options: ClientOptions, base: string, send: typeof fetch): Call {
+  async function headersOf(body: unknown): Promise<Record<string, string>> {
     const source = options.headers
     const own = source instanceof Function ? await source() : (source ?? {})
-    return { accept: 'application/json', ...own, ...extra }
+    const headers: Record<string, string> = { accept: 'application/json', ...own }
+    if (body !== undefined) headers['content-type'] = 'application/json'
+    return headers
   }
 
-  async function raw(method: string, path: string, body?: unknown): Promise<Response> {
-    const init: RequestInit = {
+  return async <T>(method: string, path: string, body?: unknown): Promise<T> => {
+    const response = await send(`${base}${path}`, {
       method,
-      headers: await headersOf(
-        body === undefined ? undefined : { 'content-type': 'application/json' },
-      ),
+      headers: await headersOf(body),
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
-    }
-    const response = await send(`${base}${path}`, init)
-    if (response.ok) return response
-    let problem: Problem | undefined
-    try {
-      const parsed = (await response.json()) as Partial<Problem> | null
-      if (parsed && parsed.code !== undefined && parsed.title !== undefined) {
-        problem = parsed as Problem
-      }
-    } catch {
-      // Not a problem document.
-    }
-    throw new BiscuitApiError(response.status, problem)
-  }
-
-  async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const response = await raw(method, path, body)
+    })
+    if (!response.ok) throw new BiscuitApiError(response.status, await problemIn(response))
     if (response.status === 204) return undefined as T
     return (await response.json()) as T
   }
+}
 
-  const recordPath = (ref: RecordRef): string =>
-    `/records/${seg(ref.connector)}/${seg(ref.type)}/${seg(ref.id)}`
-
+function actionsOf(call: Call): BiscuitClient['actions'] {
   const actions: BiscuitClient['actions'] = {
     list: (filter = {}) => call('GET', `/actions${search({ ...filter })}`),
     async *all(filter = {}) {
@@ -203,7 +197,64 @@ export function createClient(options: ClientOptions): BiscuitClient {
         ...(run.connectionId === undefined ? {} : { connectionId: run.connectionId }),
       }),
   }
+  return actions
+}
 
+function recordsOf(call: Call): BiscuitClient['records'] {
+  const pathOf = (ref: RecordRef): string =>
+    `/records/${seg(ref.connector)}/${seg(ref.type)}/${seg(ref.id)}`
+  return {
+    async get(ref) {
+      try {
+        return (await call<{ record: StoredRecord }>('GET', pathOf(ref))).record
+      } catch (error) {
+        if (error instanceof BiscuitApiError && error.code === 'NOT_FOUND') return undefined
+        throw error
+      }
+    },
+    links: async ref => (await call<{ links: Link[] }>('GET', `${pathOf(ref)}/links`)).links,
+  }
+}
+
+function approvalsOf(call: Call): BiscuitClient['approvals'] {
+  const one = async (method: string, path: string, body?: unknown): Promise<Approval> =>
+    (await call<{ approval: Approval }>(method, `/approvals/${path}`, body)).approval
+  return {
+    list: async (filter = {}) =>
+      (await call<{ approvals: Approval[] }>('GET', `/approvals${search({ ...filter })}`))
+        .approvals,
+    get: async id => one('GET', seg(id)),
+    approve: async id => one('POST', `${seg(id)}/approve`),
+    reject: async (id, reason) =>
+      one('POST', `${seg(id)}/reject`, reason === undefined ? {} : { reason }),
+  }
+}
+
+function connectionsOf(call: Call, base: string): BiscuitClient['connections'] {
+  return {
+    list: async (filter = {}) =>
+      (await call<{ connections: Connection[] }>('GET', `/connections${search({ ...filter })}`))
+        .connections,
+    get: id => call('GET', `/connections/${seg(id)}`),
+    start: (connector, start = {}) => call('POST', `/connections/${seg(connector)}/start`, start),
+    callbackUrl: connector => `${base}/connections/${seg(connector)}/callback`,
+    createWithToken: async (connector, token) =>
+      (
+        await call<{ connection: Connection }>(
+          'POST',
+          `/connections/${seg(connector)}/token`,
+          token,
+        )
+      ).connection,
+    remove: id => call('DELETE', `/connections/${seg(id)}`),
+  }
+}
+
+export function createClient(options: ClientOptions): BiscuitClient {
+  const base = options.baseUrl.replace(/\/+$/, '')
+  // `fetch` must keep its `this` in a browser.
+  const send: typeof fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
+  const call = callWith(options, base, send)
   return {
     health: () => call('GET', '/health'),
     openapi: () => call('GET', '/openapi.json'),
@@ -211,53 +262,11 @@ export function createClient(options: ClientOptions): BiscuitClient {
       list: async () =>
         (await call<{ connectors: ConnectorSummary[] }>('GET', '/connectors')).connectors,
     },
-    actions,
+    actions: actionsOf(call),
     query: query => call('POST', '/query', query),
-    records: {
-      async get(ref) {
-        try {
-          return (await call<{ record: StoredRecord }>('GET', recordPath(ref))).record
-        } catch (error) {
-          if (error instanceof BiscuitApiError && error.code === 'NOT_FOUND') return undefined
-          throw error
-        }
-      },
-      links: async ref => (await call<{ links: Link[] }>('GET', `${recordPath(ref)}/links`)).links,
-    },
-    approvals: {
-      list: async (filter = {}) =>
-        (await call<{ approvals: Approval[] }>('GET', `/approvals${search({ ...filter })}`))
-          .approvals,
-      get: async id =>
-        (await call<{ approval: Approval }>('GET', `/approvals/${seg(id)}`)).approval,
-      approve: async id =>
-        (await call<{ approval: Approval }>('POST', `/approvals/${seg(id)}/approve`)).approval,
-      reject: async (id, reason) =>
-        (
-          await call<{ approval: Approval }>(
-            'POST',
-            `/approvals/${seg(id)}/reject`,
-            reason === undefined ? {} : { reason },
-          )
-        ).approval,
-    },
-    connections: {
-      list: async (filter = {}) =>
-        (await call<{ connections: Connection[] }>('GET', `/connections${search({ ...filter })}`))
-          .connections,
-      get: id => call('GET', `/connections/${seg(id)}`),
-      start: (connector, start = {}) => call('POST', `/connections/${seg(connector)}/start`, start),
-      callbackUrl: connector => `${base}/connections/${seg(connector)}/callback`,
-      createWithToken: async (connector, token) =>
-        (
-          await call<{ connection: Connection }>(
-            'POST',
-            `/connections/${seg(connector)}/token`,
-            token,
-          )
-        ).connection,
-      remove: id => call('DELETE', `/connections/${seg(id)}`),
-    },
+    records: recordsOf(call),
+    approvals: approvalsOf(call),
+    connections: connectionsOf(call, base),
     webhooks: {
       async deliver(connector, delivery) {
         // The body goes out as it is: a signature covers the exact bytes.

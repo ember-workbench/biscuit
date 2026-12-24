@@ -54,18 +54,29 @@ export function toFetchRequest(
   request: IncomingMessage & { originalUrl?: string },
   body: Uint8Array | undefined,
 ): Request {
+  const url = new URL(originalUrl(request), originOfSocket(request))
+  const headers = headersOf(request)
+  const method = (request.method ?? 'GET').toUpperCase()
+  if (method === 'GET' || method === 'HEAD' || !body?.length) {
+    return new Request(url, { method, headers })
+  }
+  return new Request(url, { method, headers, body: new Uint8Array(body) })
+}
+
+/** The scheme of the socket, and the host that the client names. */
+function originOfSocket(request: IncomingMessage): string {
   const encrypted = (request.socket as { encrypted?: boolean } | undefined)?.encrypted === true
-  const host = request.headers.host ?? 'localhost'
-  const url = new URL(originalUrl(request), `${encrypted ? 'https' : 'http'}://${host}`)
+  return `${encrypted ? 'https' : 'http'}://${request.headers.host ?? 'localhost'}`
+}
+
+function headersOf(request: IncomingMessage): Headers {
   const headers = new Headers()
   for (const [name, value] of Object.entries(request.headers)) {
     if (value === undefined || name.startsWith(':')) continue
     if (Array.isArray(value)) for (const item of value) headers.append(name, item)
     else headers.set(name, value)
   }
-  const method = (request.method ?? 'GET').toUpperCase()
-  const hasBody = method !== 'GET' && method !== 'HEAD' && body !== undefined && body.length > 0
-  return new Request(url, { method, headers, ...(hasBody ? { body: new Uint8Array(body) } : {}) })
+  return headers
 }
 
 /** Writes a Fetch `Response` to a Node response. */

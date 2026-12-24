@@ -343,28 +343,42 @@ export type RouteMatch =
   | { readonly kind: 'none' }
   | { readonly kind: 'malformed' }
 
+/** The parameters of the path. `undefined`: another path. `null`: a part is not valid. */
+function paramsOf(
+  segments: Compiled['segments'],
+  parts: readonly string[],
+): Record<string, string> | undefined | null {
+  if (segments.length !== parts.length) return undefined
+  const params: Record<string, string> = {}
+  for (const [index, { literal, param }] of segments.entries()) {
+    const part = parts[index] as string
+    if (param === undefined) {
+      if (literal !== part) return undefined
+      continue
+    }
+    const text = decoded(part)
+    if (text === undefined) return null
+    params[param] = text
+  }
+  return params
+}
+
+function decoded(part: string): string | undefined {
+  try {
+    return decodeURIComponent(part)
+  } catch {
+    return undefined
+  }
+}
+
 /** Finds the route of a method and a path. `path` is relative to the base path, not decoded. */
 export function matchRoute(method: string, path: string): RouteMatch {
   const parts = path.split('/').filter(Boolean)
   const allow: string[] = []
   for (const { route, segments } of compiled) {
-    if (segments.length !== parts.length) continue
-    const params: Record<string, string> = {}
-    let matches = true
-    for (const [index, segment] of segments.entries()) {
-      const part = parts[index] as string
-      if (segment.literal !== undefined) {
-        if (segment.literal !== part) matches = false
-      } else if (segment.param !== undefined) {
-        try {
-          params[segment.param] = decodeURIComponent(part)
-        } catch {
-          return { kind: 'malformed' }
-        }
-      }
-      if (!matches) break
-    }
-    if (!matches) continue
+    const params = paramsOf(segments, parts)
+    if (params === null) return { kind: 'malformed' }
+    if (params === undefined) continue
     if (route.method === method) return { kind: 'match', route, params }
     allow.push(route.method)
   }
