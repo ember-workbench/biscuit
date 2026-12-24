@@ -1,4 +1,4 @@
-// Tests of the body limit for a body with no declared length.
+// Tests of the body limit for a body with no declared length, and of a failing error hook.
 import { describe, expect, it } from 'vitest'
 import { alice, API, callerHeader, check, rig } from './helpers.js'
 
@@ -65,5 +65,32 @@ describe('a body with no declared length', () => {
     expect(out.status).toBe(200)
     expect(seen).toHaveLength(1)
     expect(seen[0]).toBe(request)
+  })
+})
+
+describe('an onError hook that rejects', () => {
+  it('does not leave an unhandled rejection', async () => {
+    const unhandled: unknown[] = []
+    const listener = (reason: unknown): void => void unhandled.push(reason)
+    const before = process.listeners('unhandledRejection')
+    process.removeAllListeners('unhandledRejection')
+    process.on('unhandledRejection', listener)
+    try {
+      const handler = rig().handlerWith({
+        authenticate: () => {
+          throw new Error('db down')
+        },
+        onError: async () => {
+          throw new Error('the log service is down')
+        },
+      })
+      const response = await handler(new Request(`${API}/connectors`))
+      expect(response.status).toBe(500)
+      await new Promise(resolve => setTimeout(resolve, 10))
+      expect(unhandled).toEqual([])
+    } finally {
+      process.removeAllListeners('unhandledRejection')
+      for (const own of before) process.on('unhandledRejection', own)
+    }
   })
 })

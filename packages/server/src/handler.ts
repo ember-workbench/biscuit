@@ -264,10 +264,16 @@ export function createHandler(biscuit: Biscuit, options: HandlerOptions): Biscui
 
   function report(error: unknown, request: Request, route?: OperationId): void {
     if (isExpected(error)) return
+    // A failing error hook must not change the answer. An `async` hook can also reject.
+    const ignore = (): void => undefined
     try {
-      options.onError?.(error, { request, ...(route === undefined ? {} : { route }) })
+      const done: unknown = options.onError?.(error, {
+        request,
+        ...(route === undefined ? {} : { route }),
+      })
+      Promise.resolve(done).catch(ignore)
     } catch {
-      // A failing error hook must not change the answer.
+      ignore()
     }
   }
 
