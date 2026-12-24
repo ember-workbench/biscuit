@@ -209,6 +209,16 @@ def test_an_empty_path_part_is_refused(client: BiscuitClient, stub: StubServer) 
     assert stub.requests == []
 
 
+@pytest.mark.parametrize("part", [".", ".."])
+def test_a_path_part_that_names_a_folder_is_refused(
+    client: BiscuitClient, stub: StubServer, part: str
+) -> None:
+    # The server resolves `/records/a/b/..` to another route.
+    with pytest.raises(ValueError, match="path part"):
+        client.records.get({"connector": "a", "type": "b", "id": part})
+    assert stub.requests == []
+
+
 def test_a_base_url_with_a_slash_at_the_end(stub: StubServer) -> None:
     BiscuitClient(f"{stub.base_url}/").health()
     assert stub.last.path == "/biscuit/health"

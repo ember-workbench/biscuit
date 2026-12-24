@@ -69,6 +69,9 @@ def segment(value: object) -> str:
     text = str(value)
     if text == "":
         raise ValueError("A path part must not be empty.")
+    if text in (".", ".."):
+        # `quote` keeps a dot, and a URL parser reads these as a folder: another route.
+        raise ValueError(f"A path part must not be {text!r}.")
     return quote(text, safe="-_.!~*'()")
 
 
