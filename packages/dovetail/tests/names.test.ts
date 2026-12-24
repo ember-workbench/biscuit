@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import type { Caller, SharedRecord, Visibility } from '@biscuit-ts/core'
+import { BiscuitError, type Caller, type SharedRecord, type Visibility } from '@biscuit-ts/core'
 import { harness } from '@biscuit-ts/test-support'
 import { describe, expect, it } from 'vitest'
 import { authorizeRoom, sharedResource, visibilityCovers } from '../src/index.js'
@@ -48,6 +48,8 @@ describe('room names', () => {
     }
     expect(roomName('t', 'slack', 'all')).not.toBe(roomName('t', 'slack'))
     expect(() => roomName('', 'x')).toThrow()
+    expect(() => roomName('t', '')).toThrow()
+    expect(roomName('t', 'slack', '')).toBe(roomName('t', 'slack'))
   })
 
   it('refuses each name that roomName did not write', () => {
@@ -62,6 +64,8 @@ describe('room names', () => {
       'biscuit/t/github:%zz',
       'biscuit/t/github:%41',
       'biscuit//github:a',
+      'biscuit/%zz/github:a',
+      'biscuit/t/%zz:a',
     ]) {
       expect(parseRoomName(room), room).toBeUndefined()
     }
@@ -219,6 +223,122 @@ describe('authorizeRoom', () => {
     expect(visibilityCovers({}, parts, [])).toBe(true)
     expect(visibilityCovers({ connections: ['a', 'b'] }, parts, ['a'])).toBe(true)
     expect(visibilityCovers({ connections: ['a'] }, parts, ['a', 'b'])).toBe(false)
+    expect(visibilityCovers({ connections: ['a'] }, parts, [])).toBe(false)
+    expect(visibilityCovers({ connections: 'ab' as never }, parts, ['a'])).toBe(false)
+    expect(visibilityCovers('all' as never, parts, [])).toBe(false)
+    expect(visibilityCovers({ scopes: { tracker: 's' } as never }, parts, [])).toBe(false)
+    const none = { tenant: 't', connector: 'tracker' }
+    expect(visibilityCovers({ scopes: { tracker: [undefined] } as never }, none, [])).toBe(false)
+    // A name that each object has is not a connector with a scope list.
+    const named = { ...parts, connector: 'constructor' }
+    expect(visibilityCovers({ scopes: Object.create({ constructor: 'all' }) }, named, [])).toBe(
+      false,
+    )
+  })
+
+  describe('with a runtime of the test', () => {
+    const connections = [
+      { id: 'a', status: 'active' },
+      { id: 'b', status: 'removed' },
+    ]
+    const setup = (more: Record<string, unknown> = {}, options: Record<string, unknown> = {}) => {
+      const errors: unknown[] = []
+      const listed: unknown[] = []
+      const runtime = {
+        mode: 'production',
+        connectors: new Map([['tracker', {}]]),
+        store: {
+          listConnections: async (...args: unknown[]) => {
+            listed.push(args)
+            return connections
+          },
+        },
+        ...more,
+      } as unknown as Parameters<typeof authorizeRoom<User>>[0]
+      const join = authorizeRoom<User>(runtime, {
+        caller,
+        onError: error => errors.push(error),
+        ...options,
+      })
+      return {
+        errors,
+        listed,
+        join: () => join(ada, room, 'join'),
+        joinAs: (user: unknown) => join(user as User, room, 'join'),
+      }
+    }
+
+    it('needs a true answer of otherRooms, and refuses with no otherRooms', async () => {
+      const authorize = (otherRooms?: () => never) =>
+        authorizeRoom<User>({} as never, { caller, otherRooms })(ada, 'notes:1', 'join')
+      expect(await authorize(() => 'yes' as never)).toBe(false)
+      expect(await authorize(() => Promise.resolve(true) as never)).toBe(true)
+      expect(await authorize()).toBe(false)
+    })
+
+    it('refuses a user or a caller that is not complete, with no error', async () => {
+      const { join, joinAs, errors } = setup(
+        { visibility: () => ({}) },
+        { caller: () => caller(ada) },
+      )
+      expect(await join()).toBe(true)
+      expect(await joinAs(null)).toBe(false)
+      expect(await joinAs(undefined)).toBe(false)
+      for (const tenant of [undefined, 1, ' ', 'tenant-2']) {
+        const other = setup({ visibility: () => ({}) }, { caller: () => ({ tenant }) })
+        expect(await other.join(), String(tenant)).toBe(false)
+        expect(other.errors).toEqual([])
+      }
+      expect(errors).toEqual([])
+    })
+
+    it('reads the connections only for a visibility with connections', async () => {
+      const all = setup({ visibility: () => ({}) })
+      await all.join()
+      expect(all.listed).toEqual([])
+      const some = setup({ visibility: () => ({ connections: ['a'] }) })
+      // The removed connection `b` does not count.
+      expect(await some.join()).toBe(true)
+      expect(some.listed).toEqual([['tenant-1', { connector: 'tracker' }]])
+    })
+
+    it('reports a fault of the runtime, and not a refusal', async () => {
+      const failing = (error: Error) => setup({ visibility: () => Promise.reject(error) })
+      for (const code of ['REFUSED', 'NO_POLICY'] as const) {
+        const refused = failing(new BiscuitError(code, 'no'))
+        expect(await refused.join()).toBe(false)
+        expect(refused.errors).toEqual([])
+      }
+      const fault = new BiscuitError('CONFIG', 'down')
+      const failed = failing(fault)
+      expect(await failed.join()).toBe(false)
+      expect(failed.errors).toEqual([fault])
+    })
+
+    it('refuses an answer that is not a visibility', async () => {
+      for (const answer of ['refuse', 'all', null, []]) {
+        const { join, errors } = setup({ visibility: () => answer })
+        expect(await join()).toBe(false)
+        expect(errors).toEqual([])
+      }
+    })
+
+    it('with no visibility in the runtime, permits only the development mode', async () => {
+      expect(await setup().join()).toBe(false)
+      expect(await setup({ mode: 'development' }).join()).toBe(true)
+    })
+
+    it('refuses after an onError that throws', async () => {
+      const broken = setup(
+        { visibility: () => Promise.reject(new Error('down')) },
+        {
+          onError: () => {
+            throw new Error('broken')
+          },
+        },
+      )
+      expect(await broken.join()).toBe(false)
+    })
   })
 })
 

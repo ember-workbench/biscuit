@@ -1,6 +1,6 @@
 // The mirror with a fake runtime and a fake Dovetail: each call is visible.
 import type { ChangeListener, Connection, StoredRecord } from '@biscuit-ts/core'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   liveMirror,
   type JsonApiResource,
@@ -80,5 +80,168 @@ describe('a resource that is not JSON', () => {
       expect(errors).toEqual([[expect.any(TypeError), { phase: 'publish', room: room('all') }]])
       expect(mirror.stats).toEqual({ published: 2, removed: 0, errors: 1 })
     })
+  })
+})
+
+describe('the rooms of a delete', () => {
+  const removed = (id: string, scope?: string) => ({ ref: ref(id), scope, connectionId: 'c1' })
+
+  it('uses the scope of the event, and each room that the record went to', () => {
+    const { change, take } = setup()
+    change({ records: [record('1', { scope: 'old' })] })
+    take()
+    change({ deleted: [ref('1')], removed: [removed('1', 'new')] })
+    expect(take()).toEqual([
+      `-${room('new')} biscuit-acme-issue/1`,
+      `-${room('old')} biscuit-acme-issue/1`,
+    ])
+  })
+
+  it('uses each room of the connector and the tenant with no scope and no memory', () => {
+    const { change, take } = setup()
+    change({ deleted: [ref('9')] })
+    expect(take()).toEqual([
+      `-${room('all')} biscuit-acme-issue/9`,
+      `-${room('all')} biscuit-work-item/acme:issue:9`,
+    ])
+    change({ records: [record('1', { scope: 'a' })] })
+    change({ records: [record('1', { scope: 'b' })], tenant: 't2' })
+    take()
+    change({ deleted: [ref('9', 'label')] })
+    // The type `label` has no shared type.
+    expect(take()).toEqual([
+      `-${room('all')} biscuit-acme-label/9`,
+      `-${room('a')} biscuit-acme-label/9`,
+    ])
+    const other = { ...ref('9'), connector: 'gone' }
+    change({ deleted: [other] })
+    expect(take()).toEqual(['-biscuit/t1/gone:all biscuit-gone-issue/9'])
+  })
+
+  it('uses its memory with a `room` option, also when the event has a scope', () => {
+    const { change, take } = setup({
+      room: item => (item.id === '1' ? ['r1', 'r2', 'r1'] : 'r3'),
+      resource: item => ({ type: 'x', id: item.id }),
+    })
+    change({ records: [record('1'), record('2')] })
+    expect(take()).toEqual(['+r1 x/1', '+r2 x/1', '+r3 x/2'])
+    change({ deleted: [ref('1')], removed: [removed('1', 'a')] })
+    expect(take()).toEqual(['-r1 x/1', '-r2 x/1'])
+  })
+
+  it('forgets the oldest record first', () => {
+    const { change, take } = setup({ remember: 1, room: item => `r${item.id}` })
+    change({ records: [record('1'), record('2')] })
+    take()
+    change({ deleted: [ref('2')] })
+    expect(take()).toEqual(['-r2 biscuit-acme-issue/2'])
+    change({ deleted: [ref('1')] })
+    // No memory: the room of the connector, then each room that the mirror sent to.
+    expect(take()).toEqual([
+      `-${room('all')} biscuit-acme-issue/1`,
+      `-${room('all')} biscuit-work-item/acme:issue:1`,
+      '-r1 biscuit-acme-issue/1',
+      '-r1 biscuit-work-item/acme:issue:1',
+      '-r2 biscuit-acme-issue/1',
+      '-r2 biscuit-work-item/acme:issue:1',
+    ])
+  })
+})
+
+describe('one send', () => {
+  const plain: LiveMirrorOptions = { resource: item => ({ type: 'x', id: item.id }) }
+  const to = room('all')
+
+  it('keeps the order: what waits goes before a delete', () => {
+    const { change, take, mirror } = setup(plain)
+    change({ records: [record('1'), record('2')] })
+    take()
+    change({ records: [record('3')], deleted: [ref('1')] })
+    expect(take()).toEqual([`+${to} x/3`, `-${to} x/1`])
+    expect(mirror.stats).toEqual({ published: 3, removed: 1, errors: 0 })
+  })
+
+  it('splits by the count and by the size of the resources', () => {
+    const records = ['1', '2', '3'].map(id => record(id))
+    // One resource has 21 characters.
+    const sizes: [LiveMirrorOptions, string[]][] = [
+      [{ maxBatch: 2 }, ['x/1,x/2', 'x/3']],
+      [{ maxBatch: 0 }, ['x/1', 'x/2', 'x/3']],
+      [{ maxBatchBytes: 42 }, ['x/1,x/2', 'x/3']],
+      [{ maxBatchBytes: 41 }, ['x/1', 'x/2', 'x/3']],
+      [{ maxBatchBytes: 1 }, ['x/1', 'x/2', 'x/3']],
+    ]
+    for (const [options, batches] of sizes) {
+      const { change, take } = setup({ ...plain, ...options })
+      change({ records })
+      expect(take(), JSON.stringify(options)).toEqual(batches.map(batch => `+${to} ${batch}`))
+    }
+  })
+
+  it('sends each resource alone after a batch that Dovetail refuses', () => {
+    const { change, take, errors, mirror } = setup(plain, id => id === '2')
+    change({ records: [record('1'), record('2'), record('3')] })
+    expect(take()).toEqual([`+${to} x/1`, `+${to} x/3`])
+    expect(errors).toEqual([[new Error('refused x/2'), { phase: 'publish', room: to }]])
+    change({ records: [record('2')] })
+    expect(errors).toHaveLength(2)
+    change({ deleted: [ref('2')] })
+    expect(errors[2]).toEqual([new Error('refused 2'), { phase: 'remove', room: to }])
+    expect(mirror.stats).toEqual({ published: 2, removed: 0, errors: 3 })
+  })
+
+  it('reports a record and a ref that it cannot map, and goes on after a broken onError', () => {
+    const { change, take, errors } = setup({
+      resource: item => {
+        if (item.id === '1') throw new Error('no')
+        return { type: 'x', id: item.id }
+      },
+    })
+    change({ records: [record('1'), record('2')] })
+    expect(errors).toEqual([[new Error('no'), { phase: 'map', tenant: 't1', ref: ref('1') }]])
+    expect(take()).toEqual([`+${to} x/2`])
+    change({ deleted: [{ ...ref('9'), connector: '' }] })
+    expect(errors[1]).toEqual([
+      expect.any(Error),
+      { phase: 'map', tenant: 't1', ref: { ...ref('9'), connector: '' } },
+    ])
+    const broken = setup(
+      {
+        ...plain,
+        onError: () => {
+          throw new Error('broken')
+        },
+      },
+      id => id === '1',
+    )
+    broken.change({ records: [record('1')] })
+    expect(broken.mirror.stats.errors).toBe(1)
+  })
+})
+
+describe('the timer', () => {
+  afterEach(() => void vi.useRealTimers())
+
+  it('sends one time for each window of 50 ms', () => {
+    vi.useFakeTimers()
+    const { change, take, mirror } = setup({ debounceMs: undefined })
+    change({})
+    expect(vi.getTimerCount()).toBe(0)
+    change({ records: [record('1')] })
+    vi.advanceTimersByTime(30)
+    change({ records: [record('2')] })
+    expect(vi.getTimerCount()).toBe(1)
+    vi.advanceTimersByTime(19)
+    expect(take()).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(take()).toHaveLength(1)
+    change({ records: [record('3')] })
+    vi.advanceTimersByTime(50)
+    expect(take()).toHaveLength(1)
+    change({ records: [record('4')] })
+    mirror.stop()
+    expect(vi.getTimerCount()).toBe(0)
+    void mirror.flush()
+    expect(take()).toEqual([])
   })
 })
