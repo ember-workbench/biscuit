@@ -106,3 +106,12 @@ describe('slack.files.uploadV2', () => {
     },
   )
 })
+
+describe('the references', () => {
+  it.each(['<#CAA|', '<@UAA|'])('read a long text of %s in a short time', part => {
+    const text = part.repeat(60_000)
+    const started = performance.now()
+    for (const { pattern } of references) for (const match of text.matchAll(pattern)) void match
+    expect(performance.now() - started).toBeLessThan(1000)
+  })
+})
