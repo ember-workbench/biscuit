@@ -70,9 +70,9 @@ export function createMcpHandler(biscuit: Biscuit, options: McpHandlerOptions): 
     const server = createMcpServer(biscuit, {
       caller,
       tools: definitions(),
-      ...(name === undefined ? {} : { name }),
-      ...(version === undefined ? {} : { version }),
-      ...(instructions === undefined ? {} : { instructions }),
+      name,
+      version,
+      instructions,
     })
     // No `sessionIdGenerator`: the stateless mode. JSON responses: no stream stays open.
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })

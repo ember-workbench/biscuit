@@ -6,7 +6,13 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { describe, expect, it } from 'vitest'
-import { createMcpHandler, createMcpServer, serveStdio } from '../src/index.js'
+import {
+  createMcpHandler,
+  createMcpServer,
+  DEFAULT_INSTRUCTIONS,
+  serveStdio,
+  type McpHandlerOptions,
+} from '../src/index.js'
 import { ALICE, BOB, SECRETS, world, type World } from './setup.js'
 
 const ACTIONS = ['acme.issues.*', 'acme.messages.post', 'acme.echo']
@@ -309,6 +315,53 @@ describe('createMcpHandler', () => {
     const response = await broken(new Request(URL_, { method: 'POST', body: '{}' }))
     expect(response.status).toBe(500)
     expect(await response.text()).not.toContain('hunter2')
+  })
+
+  it('reports the name, the version and the instructions of the options, else the defaults', async () => {
+    const w = await world()
+    const initialize = async (options: Partial<McpHandlerOptions>) => {
+      const handleMcpRequest = createMcpHandler(w.biscuit, { authenticate, ...options })
+      const response = await handleMcpRequest(
+        new Request(URL_, {
+          method: 'POST',
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: {
+              protocolVersion: '2025-06-18',
+              capabilities: {},
+              clientInfo: { name: 'test', version: '1' },
+            },
+          }),
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            authorization: 'Bearer key-alice',
+          },
+        }),
+      )
+      return ((await response.json()) as { result: unknown }).result
+    }
+    expect(
+      await initialize({ name: 'acme', version: '1.2.3', instructions: 'Be careful.' }),
+    ).toMatchObject({
+      serverInfo: { name: 'acme', version: '1.2.3' },
+      instructions: 'Be careful.',
+    })
+    expect(await initialize({})).toMatchObject({
+      serverInfo: { name: 'biscuit', version: '0.0.0' },
+      instructions: DEFAULT_INSTRUCTIONS,
+    })
+  })
+
+  it('answers 401 when authenticate gives undefined', async () => {
+    const w = await world()
+    const handleMcpRequest = createMcpHandler(w.biscuit, {
+      authenticate: () => undefined as unknown as null,
+    })
+    const response = await handleMcpRequest(new Request(URL_, { method: 'POST', body: '{}' }))
+    expect(response.status).toBe(401)
   })
 
   it('uses the SDK client over HTTP with no session id', async () => {
