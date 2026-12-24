@@ -160,6 +160,22 @@ describe('writeICalendar', () => {
     ])
   })
 
+  it('a line end in a URL, an address or a rule does not start a new line', () => {
+    const event: CalendarEvent = {
+      ...base,
+      meetingUrl: 'https://meet.example.test/a\r\nATTENDEE:mailto:x@example.test',
+      organizer: { email: 'ada@example.test\nSTATUS:CANCELLED' },
+      recurrence: { rule: 'FREQ=DAILY\r\nEND:VEVENT' },
+    }
+    const out = lines(event)
+    expect(out).toContain(
+      'CONFERENCE;VALUE=URI:https://meet.example.test/aATTENDEE:mailto:x@example.test',
+    )
+    expect(out).toContain('ORGANIZER:mailto:ada@example.testSTATUS:CANCELLED')
+    expect(out).toContain('RRULE:FREQ=DAILYEND:VEVENT')
+    expect(out).toHaveLength(lines(base).length + 3)
+  })
+
   it('folds a long line at 75 bytes, and never inside a character', () => {
     const title = `${'é'.repeat(60)} ${'🍪'.repeat(30)} ${'a'.repeat(200)}`
     const text = write({ ...base, title })

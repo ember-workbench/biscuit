@@ -10,6 +10,9 @@ export interface WriteOptions {
   readonly stamp?: Date
 }
 
+/** A value that is not TEXT has no escape for a line end, so a line end is dropped. */
+const oneLine = (value: string): string => value.replace(/[\r\n]+/g, '')
+
 const compact = (iso: string): string => iso.replace(/[-:]/g, '').replace(/\.\d+/, '')
 
 const RESPONSES = {
@@ -28,7 +31,7 @@ const ROLES = {
 function partyLine(name: string, party: EventParty, params: readonly string[] = []): string {
   const all = [...(party.name === undefined ? [] : [`CN=${escapeParam(party.name)}`]), ...params]
   // A person with no address gets the address that Exchange writes for this case.
-  const address = party.email === undefined ? 'invalid:nomail' : `mailto:${party.email}`
+  const address = party.email === undefined ? 'invalid:nomail' : `mailto:${oneLine(party.email)}`
   return [name, ...all].join(';') + `:${address}`
 }
 
@@ -80,12 +83,14 @@ function eventLines(event: CalendarEvent, stamp: string): string[] {
     ...text('LOCATION', event.location),
     `STATUS:${event.status.toUpperCase()}`,
     `TRANSP:${event.transparency === 'free' ? 'TRANSPARENT' : 'OPAQUE'}`,
-    ...(event.recurrence?.rule === undefined ? [] : [`RRULE:${event.recurrence.rule}`]),
+    ...(event.recurrence?.rule === undefined ? [] : [`RRULE:${oneLine(event.recurrence.rule)}`]),
     ...times('RDATE', event.recurrence?.dates),
     ...times('EXDATE', event.recurrence?.exceptions),
     ...(event.organizer ? [partyLine('ORGANIZER', event.organizer)] : []),
     ...(event.attendees ?? []).map(attendeeLine),
-    ...(event.meetingUrl === undefined ? [] : [`CONFERENCE;VALUE=URI:${event.meetingUrl}`]),
+    ...(event.meetingUrl === undefined
+      ? []
+      : [`CONFERENCE;VALUE=URI:${oneLine(event.meetingUrl)}`]),
     'END:VEVENT',
   ]
 }
