@@ -42,6 +42,20 @@ def _decode(part: str) -> dict[str, Any]:
     return parsed
 
 
+def _parts(token: object) -> list[str]:
+    """The three parts of a JWT."""
+    # A character that is not ASCII is in no JWT, and the digest cannot read it.
+    parts = token.split(".") if isinstance(token, str) and token.isascii() else []
+    if len(parts) != 3:
+        raise TokenError("The token is not a JWT.")
+    return parts
+
+
+def _is_after(expires: object, now: float | None) -> bool:
+    """``True`` for a whole number of seconds after now."""
+    return type(expires) is int and expires > int(time.time() if now is None else now)
+
+
 class Token:
     """Signs and verifies the caller tokens of one secret.
 
@@ -99,18 +113,13 @@ class Token:
 
     def verify(self, token: str, *, now: float | None = None) -> dict[str, Any]:
         """The payload of a token of this secret. Raises ``TokenError`` for each other token."""
-        # A character that is not ASCII is in no JWT, and the digest cannot read it.
-        parts = token.split(".") if isinstance(token, str) and token.isascii() else []
-        if len(parts) != 3:
-            raise TokenError("The token is not a JWT.")
-        head, body, signature = parts
+        head, body, signature = _parts(token)
         if not hmac.compare_digest(_encode(self._digest(f"{head}.{body}")), signature):
             raise TokenError("The token signature is wrong.")
         if _decode(head) != HEADER:
             raise TokenError("The token algorithm is not HS256.")
         payload = _decode(body)
-        expires = payload.get("exp")
-        if type(expires) is not int or expires <= int(time.time() if now is None else now):
+        if not _is_after(payload.get("exp"), now):
             raise TokenError("The token has expired.")
         if payload.get("aud") != self.audience:
             raise TokenError("The token is for another audience.")
