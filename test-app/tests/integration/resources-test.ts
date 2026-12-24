@@ -578,6 +578,41 @@ module('resources', function (hooks) {
     )
   })
 
+  test('live: a notice that comes while the next page loads stays', async function (assert) {
+    const live = new FakeLive()
+    const slow = gate()
+    const client = {
+      async query({ cursor }: Query) {
+        if (cursor === undefined) {
+          return { records: [stored({ id: '1' }), stored({ id: '2', title: 'Old' })], cursor: 'c' }
+        }
+        await slow.wait
+        return { records: [stored({ id: '3' })] }
+      },
+    } as unknown as BiscuitClient
+    biscuitService().configure({ client, live })
+    const issues = query(holder(this), () => ({ connectors: ['github'], type: 'issue' }))
+    void issues.records
+    await settled()
+
+    const loading = issues.loadMore()
+    const room = 'biscuit/acme/github:all'
+    live.remove(room, { connector: 'github', type: 'issue', id: '1' })
+    const changed = stored({ id: '2', title: 'New' })
+    live.upsert(room, { ref: refOf(changed), record: changed })
+    slow.open()
+    await loading
+
+    assert.deepEqual(
+      issues.records.map(item => [item.id, item.title]),
+      [
+        ['2', 'New'],
+        ['3', 'The build fails on main'],
+      ],
+    )
+    assert.false(issues.hasMore)
+  })
+
   test('live: a record resource follows an upsert and a remove of its record', async function (assert) {
     const live = new FakeLive()
     biscuitService().configure({ baseUrl: '/biscuit', live })

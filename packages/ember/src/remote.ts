@@ -155,10 +155,13 @@ export class Remote<I, V> {
   }
 
   /**
-   * Runs a follow-up request on the current value (the next page). The result is dropped when
-   * the input changed in the meantime.
+   * Runs a follow-up request on the current value (the next page). `run` gives the change to
+   * make on the latest value, because a live notice can change the value while the request runs.
+   * The result is dropped when the input changed in the meantime.
    */
-  async extend(run: (client: BiscuitClient, input: I, value: V) => Promise<V>): Promise<void> {
+  async extend(
+    run: (client: BiscuitClient, input: I, value: V) => Promise<(latest: V) => V>,
+  ): Promise<void> {
     const current = this.sync()
     const { settled } = this
     if (this.extending || current.input === undefined || settled.value === undefined) return
@@ -168,8 +171,9 @@ export class Remote<I, V> {
     const signal = this.controller?.signal ?? new AbortController().signal
     this.extending = true
     try {
-      const value = await waitForPromise(run(this.service.clientFor(signal), input, before))
+      const change = await waitForPromise(run(this.service.clientFor(signal), input, before))
       if (this.settled.key === settled.key && !this.destroyed) {
+        const value = change(this.settled.value ?? before)
         this.settled = { ...this.settled, value, error: undefined }
       }
     } catch (error) {
