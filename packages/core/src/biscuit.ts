@@ -372,19 +372,20 @@ export function createBiscuit(options: BiscuitOptions): Biscuit {
     }
     const body = json ? JSON.stringify(fields) : new URLSearchParams(fields).toString()
     let response: Response
+    let text: string
     try {
       response = await context.fetch(spec.tokenUrl, {
         method: 'POST',
         headers,
         body,
       })
+      text = await response.text()
     } catch {
       throw new BiscuitError(
         'UPSTREAM',
         `The token URL of connector "${connector.id}" gave no response.`,
       )
     }
-    const text = await response.text()
     let token: Record<string, unknown> = {}
     try {
       const parsed: unknown = JSON.parse(text)
@@ -413,7 +414,20 @@ export function createBiscuit(options: BiscuitOptions): Biscuit {
       await markNeedsReauth(connection)
       throw needsReauth(connection, 'it has no credentials.')
     }
-    const context = authContext(connector)
+    const context: AuthContext = {
+      ...authContext(connector),
+      // A network that is down is not a lost grant. A refresh function can miss that.
+      fetch: async (input, init) => {
+        try {
+          return await doFetch(input, init)
+        } catch {
+          throw new BiscuitError(
+            'UPSTREAM',
+            `The refresh of connector "${connector.id}" gave no response.`,
+          )
+        }
+      },
+    }
     // The auth that made the connection, when it is known. Else each auth of the same kind.
     const made = connection.meta.authIndex
     const known = isNumber(made) ? connector.auth[made] : undefined

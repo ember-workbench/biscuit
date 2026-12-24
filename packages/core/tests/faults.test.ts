@@ -89,3 +89,44 @@ describe('an answer that breaks', () => {
     expect(error.code).toBeUndefined()
   })
 })
+
+describe('a refresh with a network fault', () => {
+  const expired = { accessToken: 'old-token-1', refreshToken: 'r1', expiresAt: '2020-01-01' }
+
+  it('does not end the grant when the answer of the token URL breaks', async () => {
+    const { biscuit, store } = setup({
+      handler: call => (call.url.pathname === '/oauth/token' ? broken() : defaultHandler(call)),
+    })
+    const made = await connect(store, { kind: 'user', userId: 'alice' }, expired)
+    expect((await errorOf(biscuit.connections.credentials(made))).code).toBe('UPSTREAM')
+    expect((await store.getConnection('t1', made.id))?.status).toBe('live')
+  })
+
+  it('does not end the grant when the fetch of a refresh function fails', async () => {
+    const base = acme()
+    const auth = base.auth.map(spec =>
+      spec.type === 'custom'
+        ? {
+            ...spec,
+            async refresh(context: { fetch: typeof fetch }) {
+              await context.fetch('https://acme.test/down')
+              return { accessToken: 'never' }
+            },
+          }
+        : spec,
+    )
+    const { biscuit, store } = setup({
+      connectors: [{ ...base, auth } as typeof base],
+      handler: () => {
+        throw new TypeError('fetch failed')
+      },
+    })
+    const made = await connect(store, { meta: { authIndex: 2 } }, expired)
+    const error = await errorOf(biscuit.connections.credentials(made))
+    expect([error.code, error.message]).toEqual([
+      'UPSTREAM',
+      'The refresh of connector "acme" gave no response.',
+    ])
+    expect((await store.getConnection('t1', made.id))?.status).toBe('live')
+  })
+})
