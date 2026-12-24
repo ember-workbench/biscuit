@@ -425,3 +425,46 @@ describe('what the expander refuses', () => {
     expect(all('19970902T090000', 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30')).toEqual(['1997-09-02'])
   })
 })
+
+describe('the parts of a rule', () => {
+  it('counts a week of the year from the end, and puts the weeks in order', () => {
+    // 2020 has 53 weeks and 2021 has 52.
+    expect(
+      all('20200101T090000', 'FREQ=YEARLY;BYWEEKNO=-1,1;BYDAY=MO', [], '2022-01-01T00:00:00Z'),
+    ).toEqual(['2020-01-01', '2020-12-28', '2021-01-04', '2021-12-27'])
+  })
+
+  it('uses the hour or the minute of the start for the part that the rule does not have', () => {
+    const times = (rule: string) =>
+      starts(series('19970902T093000', rule), FROM, '2010-01-01T00:00:00Z').map(value =>
+        value.slice(11, 19),
+      )
+    expect(times('FREQ=DAILY;BYMINUTE=45,40;COUNT=3')).toEqual(['09:30:00', '09:40:00', '09:45:00'])
+    expect(times('FREQ=DAILY;BYHOUR=11,10;COUNT=3')).toEqual(['09:30:00', '10:30:00', '11:30:00'])
+  })
+
+  it('gives each position of BYSETPOS one time, in order', () => {
+    expect(all('19970901T090000', 'FREQ=WEEKLY;BYDAY=MO,WE,FR;BYSETPOS=-1,1,3,5;COUNT=4')).toEqual([
+      '1997-09-01',
+      '1997-09-05',
+      '1997-09-08',
+      '1997-09-12',
+    ])
+  })
+
+  it('permits an empty part', () => {
+    expect(all('19970902T090000', 'FREQ=DAILY;;COUNT=1;')).toEqual(['1997-09-02'])
+  })
+
+  it.each([
+    ['FREQ=DAILY;COUNT', '"COUNT" has no value'],
+    ['FREQ=DAILY;=1', '"=1" has no value'],
+    ['FREQ=MONTHLY;BYMONTHDAY=0', '"0" is not a value of BYMONTHDAY'],
+    ['FREQ=MONTHLY;BYMONTHDAY=-32', '"-32" is not a value of BYMONTHDAY'],
+    ['FREQ=MONTHLY;BYDAY=1', '"1" is not a value of BYDAY'],
+    ['FREQ=MONTHLY;BYDAY=XX', '"XX" is not a day of the week'],
+    ['FREQ=DAILY;UNTIL=soon', '"SOON" is not a value of UNTIL'],
+  ])('refuses %s', (rule, message) => {
+    expect(() => all('19970902T090000', rule)).toThrow(message)
+  })
+})

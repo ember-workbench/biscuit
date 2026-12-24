@@ -357,3 +357,102 @@ describe('the fields of an event', () => {
     )
   })
 })
+
+describe('a text that is not iCalendar', () => {
+  it.each([
+    [':value', /has no name or no value/],
+    ['NAME', /has no name or no value/],
+    ['DTSTART;TZID:20260309', /A parameter of the line .* has no value/],
+    ['DTSTART;TZID="UTC:20260309', /A parameter of the line .* has no end/],
+    ['DTSTART;TZID=UTC', /A parameter of the line .* has no end/],
+    ['DTSTART;TZID="UTC"20260309', /The line .* has no value/],
+    ['END:VEVENT', /END:VEVENT does not close a component/],
+    ['BEGIN:VEVENT\nEND:VTODO', /END:VTODO does not close VEVENT/],
+    ['BEGIN:VEVENT', /VEVENT has no END/],
+  ])('refuses %j', (text, message) => {
+    expect(() => parseICalendar(text)).toThrow(ICalError)
+    expect(() => parseICalendar(text)).toThrow(message)
+  })
+
+  it('keeps a backslash that is not an escape', () => {
+    expect(
+      parseICalendar(
+        calendar(...vevent('DTSTART:20260309T160000Z', String.raw`SUMMARY:C:\temp\x\\y`)),
+      )[0]!.title,
+    ).toBe(String.raw`C:\temp\x\y`)
+  })
+
+  it('reads a VEVENT and a VTIMEZONE that are not in a VCALENDAR', () => {
+    const [event] = parseICalendar(
+      [
+        ...zone('Own', ['STANDARD', '20000101T000000', '+0500', '+0500']),
+        'BEGIN:VEVENT',
+        'DTSTART;TZID=Own:20260309T160000',
+        'END:VEVENT',
+      ].join('\n'),
+    )
+    expect(event!.start).toBe('2026-03-09T11:00:00Z')
+  })
+})
+
+/** The lines of a VTIMEZONE. An observance: its name, start, two offsets, and more lines. */
+function zone(tzid: string, ...observances: string[][]): string[] {
+  return [
+    'BEGIN:VTIMEZONE',
+    `TZID:${tzid}`,
+    ...observances.flatMap(([name, start, from, to, ...more]) => [
+      `BEGIN:${name}`,
+      `DTSTART:${start}`,
+      `TZOFFSETFROM:${from}`,
+      `TZOFFSETTO:${to}`,
+      ...more,
+      `END:${name}`,
+    ]),
+    'END:VTIMEZONE',
+  ]
+}
+
+describe('the rules of a VTIMEZONE', () => {
+  // The offsets fit no zone of the platform, so the reader uses the rules.
+  const startIn = (local: string, ...observances: string[][]) =>
+    parseICalendar(
+      calendar(...zone('Own', ...observances), ...vevent(`DTSTART;TZID=Own:${local}`)),
+    )[0]!.start
+  const winter = (...more: string[]) => ['STANDARD', '20001101T020000', '+0223', '+0123', ...more]
+  const summer = (...more: string[]) => ['DAYLIGHT', '20000401T020000', '+0123', '+0223', ...more]
+  const NOON_WINTER = 'T10:37:00Z'
+  const NOON_SUMMER = 'T09:37:00Z'
+
+  it('uses the added dates of an observance', () => {
+    const changes = [
+      winter('RDATE:20251101T020000,20261101T020000'),
+      summer('RDATE:20260401T020000'),
+    ]
+    expect(startIn('20260301T120000', ...changes)).toBe(`2026-03-01${NOON_WINTER}`)
+    expect(startIn('20260501T120000', ...changes)).toBe(`2026-05-01${NOON_SUMMER}`)
+    expect(startIn('20261201T120000', ...changes)).toBe(`2026-12-01${NOON_WINTER}`)
+  })
+
+  it('stops the rule of an observance at COUNT and at UNTIL', () => {
+    const count = [winter('RRULE:FREQ=YEARLY'), summer('RRULE:FREQ=YEARLY;COUNT=26')]
+    expect(startIn('20250501T120000', ...count)).toBe(`2025-05-01${NOON_SUMMER}`)
+    expect(startIn('20260501T120000', ...count)).toBe(`2026-05-01${NOON_WINTER}`)
+    const until = [winter('RRULE:FREQ=YEARLY'), summer('RRULE:FREQ=YEARLY;UNTIL=20250401T003700Z')]
+    expect(startIn('20250501T120000', ...until)).toBe(`2025-05-01${NOON_SUMMER}`)
+    expect(startIn('20260501T120000', ...until)).toBe(`2026-05-01${NOON_WINTER}`)
+  })
+
+  it('uses the offset before the first change, and in the time that a change skips', () => {
+    const rules = [winter('RRULE:FREQ=YEARLY'), summer('RRULE:FREQ=YEARLY')]
+    expect(startIn('19990501T120000', ...rules)).toBe(`1999-05-01${NOON_WINTER}`)
+    expect(startIn('20260401T023000', ...rules)).toBe('2026-04-01T01:07:00Z')
+    expect(startIn('20260401T030000', ...rules)).toBe('2026-04-01T00:37:00Z')
+  })
+
+  it('refuses a zone with no observance, and an offset that it cannot read', () => {
+    expect(() => startIn('20260501T120000')).toThrow(/has no STANDARD and no DAYLIGHT/)
+    expect(() => startIn('20260501T120000', ['STANDARD', '20000101T000000', '1', '+0100'])).toThrow(
+      /"1" is not a UTC offset/,
+    )
+  })
+})
