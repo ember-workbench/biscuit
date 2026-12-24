@@ -99,7 +99,8 @@ class Token:
 
     def verify(self, token: str, *, now: float | None = None) -> dict[str, Any]:
         """The payload of a token of this secret. Raises ``TokenError`` for each other token."""
-        parts = token.split(".") if isinstance(token, str) else []
+        # A character that is not ASCII is in no JWT, and the digest cannot read it.
+        parts = token.split(".") if isinstance(token, str) and token.isascii() else []
         if len(parts) != 3:
             raise TokenError("The token is not a JWT.")
         head, body, signature = parts
