@@ -26,7 +26,11 @@ export function rateLimit(response: { status: number; headers: Headers }): RateL
   if (!isString(value) || value.trim() === '') return { remaining: 0 }
   const seconds = Number(value)
   const at = Number.isFinite(seconds) ? Date.now() + Math.max(0, seconds) * 1000 : Date.parse(value)
-  return Number.isNaN(at) ? { remaining: 0 } : { remaining: 0, resetAt: new Date(at).toISOString() }
+  // A number that is too large gives no valid date, and `toISOString` then throws.
+  const reset = new Date(at)
+  return Number.isNaN(reset.getTime())
+    ? { remaining: 0 }
+    : { remaining: 0, resetAt: reset.toISOString() }
 }
 
 export function createLumberyard(options: LumberyardOptions = {}): Connector {
