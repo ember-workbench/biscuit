@@ -557,6 +557,21 @@ describe('GraphQL', () => {
     expect(ops['edges']!['name']).toBe('acme.edges.list')
   })
 
+  it('writes the schema of the pageInfo and of a type with nothing to select', () => {
+    const nullable = (type: string): Doc => ({ type: [type, 'null'] })
+    expect(ops['edges']!['output']).toMatchObject({
+      properties: {
+        pageInfo: {
+          type: 'object',
+          properties: { hasNextPage: { type: 'boolean' }, endCursor: nullable('string') },
+        },
+      },
+    })
+    expect(ops['deep']!['output']).toMatchObject({
+      properties: { empty: { properties: { __typename: { type: 'string' } } } },
+    })
+  })
+
   it('does not take a type with no nodes and no edges for a connection', () => {
     expect(ops['odd']!['name']).toBe('acme.odd.get')
     expect(ops['odd']!['document']).toContain('count')
@@ -697,6 +712,29 @@ describe('emitTypes', () => {
       'export interface AcmeABInput {\n  /**\n   * One.\n   *\n   * Two.\n   */\n' +
         '  a: string\n  [key: string]: unknown\n}\n',
     )
+  })
+
+  it('reads odd properties, and closes an object with additionalProperties false', () => {
+    const odd = {
+      properties: { a: null, b: 'text' },
+      required: true,
+      additionalProperties: false,
+      allOf: [],
+    }
+    expect(typeOf(odd)).toBe('{\n  a?: unknown\n  b?: unknown\n}')
+  })
+
+  it('writes one type for equal definitions, and keeps the name of the map free', () => {
+    const operationOf = (name: string): unknown => ({
+      name,
+      input: { $ref: '#/$defs/ActionMap', $defs: { ActionMap: { type: 'string' } } },
+    })
+    const operations = [operationOf('a.b'), operationOf('a.c')] as OperationManifest[]
+    expect(emitTypes(operations).match(/^export type .*$/gm)).toEqual([
+      'export type ABInput = ActionMap_2',
+      'export type ACInput = ActionMap_2',
+      'export type ActionMap_2 = string',
+    ])
   })
 
   it('names a definition that has no letters', () => {
