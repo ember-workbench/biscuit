@@ -79,7 +79,10 @@ export function restRequest(op: RestOperation, rawInput: unknown): HttpRequest {
 
   for (const [key, value] of Object.entries(input)) {
     if (pathKeys.has(key) || value === undefined) continue
-    const place = key === op.bodyKey ? 'body' : (op.params[key] ?? 'body')
+    const place =
+      key === op.bodyKey
+        ? 'body'
+        : ((Object.hasOwn(op.params, key) ? op.params[key] : undefined) ?? 'body')
     if (place === 'query') query[key] = value
     else if (place === 'header') headers[key] = String(value)
     else if (place === 'body') bodyFields[key] = value

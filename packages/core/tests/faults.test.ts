@@ -155,3 +155,10 @@ describe('an approved action whose result cannot be stored', () => {
     expect((await biscuit.approvals.get(alice, asked.approval.id)).state).toBe('approved')
   })
 })
+
+describe('an input key with the name of an Object.prototype member', () => {
+  it('goes to the body, as each other key with no place', () => {
+    const op = { name: 'a.b.c', method: 'POST', path: '/x', params: {} } as RestOperation
+    expect(restRequest(op, { constructor: 1, other: 2 }).json).toEqual({ constructor: 1, other: 2 })
+  })
+})
