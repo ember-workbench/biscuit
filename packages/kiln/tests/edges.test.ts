@@ -360,7 +360,7 @@ describe('the plan of a pull request', () => {
       adrs: ['adr/1'],
       depends: ['WI-0'],
     })
-    expect(full.text.split('\n')).toEqual([
+    expect(full.text!.split('\n')).toEqual([
       'WI-1 T',
       'Plan: P https://a.test',
       'Issues: A-1, A-2',
