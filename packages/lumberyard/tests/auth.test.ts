@@ -85,7 +85,10 @@ describe('token auth', () => {
 
   it('needs the setting baseUrl', async () => {
     const { h, connection } = await connect({})
-    await expect(connection).rejects.toMatchObject({ code: 'CONFIG' })
+    await expect(connection).rejects.toMatchObject({
+      code: 'CONFIG',
+      message: expect.stringMatching(/set `baseUrl` to the origin/),
+    })
     expect(h.service.requests).toHaveLength(0)
   })
 
@@ -96,6 +99,9 @@ describe('token auth', () => {
       'https://kb.example.com/api',
       'https://kb.example.com/?a=1',
       'https://user:pw@kb.example.com',
+      'https://user@kb.example.com',
+      'https://:pw@kb.example.com',
+      'https://kb.example.com/#a',
       'ftp://kb.example.com',
       'not a url',
     ]) {
@@ -158,6 +164,13 @@ describe('token auth', () => {
       }
     })
 
+    it('takes the base URL of the credentials before the setting', async () => {
+      const extra = { baseUrl: 'https://own.test/' }
+      const { identity, urls } = await identify(list(), index('Own'), { extra })
+      expect(identity).toMatchObject({ account: 'own.test', accountLabel: 'Own (own.test)' })
+      expect(urls).toEqual(['https://own.test/api/documents', 'https://own.test/api/index'])
+    })
+
     it('uses the host as the label when the index gives no name', async () => {
       const indexes = [
         new Error('down'),
@@ -170,7 +183,7 @@ describe('token auth', () => {
       for (const answer of indexes) {
         const { identity } = await identify(list(), answer)
         expect(identity.accountLabel).toBe(ACCOUNT)
-        expect(identity.meta).toEqual({ baseUrl: BASE_URL })
+        expect(identity.meta).toStrictEqual({ baseUrl: BASE_URL })
       }
     })
   })
