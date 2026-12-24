@@ -235,6 +235,11 @@ function fail(type: string): never {
   throw new TypeError(`Linear ${type}: the object has no id.`)
 }
 
+/** The id of a linked object: `team { id }` of GraphQL, or `teamId` of a webhook. */
+function linkedId(raw: Raw, name: string): string | undefined {
+  return text(object(raw[name])?.['id']) ?? text(raw[`${name}Id`])
+}
+
 function userRef(value: unknown, id?: unknown): LinearUserRef | undefined {
   const raw = object(value)
   const userId = text(raw?.['id']) ?? text(id)
@@ -267,15 +272,50 @@ function stateRef(value: unknown, id?: unknown): LinearStateRef | undefined {
 const times = <K extends string>(raw: Raw, ...keys: K[]): { [P in K]?: string } =>
   Object.fromEntries(keys.map(key => [key, text(raw[key])])) as { [P in K]?: string }
 
+function projectRef(raw: Raw): LinearIssue['project'] {
+  const id = linkedId(raw, 'project')
+  if (!id) return undefined
+  const project = object(raw['project'])
+  return compact({ id, name: text(project?.['name']), url: text(project?.['url']) })
+}
+function cycleRef(raw: Raw): LinearIssue['cycle'] {
+  const id = linkedId(raw, 'cycle')
+  if (!id) return undefined
+  const cycle = object(raw['cycle'])
+  return compact({
+    id,
+    number: number(cycle?.['number']),
+    name: text(cycle?.['name']),
+    startsAt: text(cycle?.['startsAt']),
+    endsAt: text(cycle?.['endsAt']),
+  })
+}
+/** The label, or nothing for one with no id or no name. */
+function labelRefs(value: unknown): LinearLabelRef[] {
+  const label = object(value)
+  const id = text(label?.['id'])
+  const name = text(label?.['name'])
+  return id && name ? [compact({ id, name, color: text(label?.['color']) })] : []
+}
+/** The issue of a comment. */
+function issueRef(raw: Raw): LinearComment['issue'] {
+  const id = linkedId(raw, 'issue')
+  if (!id) return undefined
+  const issue = object(raw['issue'])
+  return compact({
+    id,
+    identifier: text(issue?.['identifier']),
+    title: text(issue?.['title']),
+    url: text(issue?.['url']),
+    team: teamRef(issue?.['team'], issue?.['teamId']),
+  })
+}
+
 /** Reads an issue of the GraphQL API or of a webhook. */
 export function toIssue(value: unknown): LinearIssue {
   const raw = object(value) ?? {}
   const id = text(raw['id']) ?? fail('issue')
   const identifier = text(raw['identifier']) ?? fail('issue')
-  const project = object(raw['project'])
-  const cycle = object(raw['cycle'])
-  const projectId = text(project?.['id']) ?? text(raw['projectId'])
-  const cycleId = text(cycle?.['id']) ?? text(raw['cycleId'])
   return compact({
     id,
     identifier,
@@ -294,49 +334,24 @@ export function toIssue(value: unknown): LinearIssue {
     team: teamRef(raw['team'], raw['teamId']) ?? { id: '' },
     assignee: userRef(raw['assignee'], raw['assigneeId']),
     creator: userRef(raw['creator'], raw['creatorId']),
-    parentId: text(object(raw['parent'])?.['id']) ?? text(raw['parentId']),
-    project: projectId
-      ? compact({ id: projectId, name: text(project?.['name']), url: text(project?.['url']) })
-      : undefined,
-    cycle: cycleId
-      ? compact({
-          id: cycleId,
-          number: number(cycle?.['number']),
-          name: text(cycle?.['name']),
-          startsAt: text(cycle?.['startsAt']),
-          endsAt: text(cycle?.['endsAt']),
-        })
-      : undefined,
-    labels: list(raw['labels']).flatMap(item => {
-      const label = object(item)
-      const labelId = text(label?.['id'])
-      const name = text(label?.['name'])
-      return labelId && name ? [compact({ id: labelId, name, color: text(label?.['color']) })] : []
-    }),
+    parentId: linkedId(raw, 'parent'),
+    project: projectRef(raw),
+    cycle: cycleRef(raw),
+    labels: list(raw['labels']).flatMap(labelRefs),
   })
 }
 
 /** Reads a comment. `url` is the URL of the webhook envelope: a webhook comment has none. */
 export function toComment(value: unknown, url?: string): LinearComment {
   const raw = object(value) ?? {}
-  const issue = object(raw['issue'])
-  const issueId = text(issue?.['id']) ?? text(raw['issueId'])
   return compact({
     id: text(raw['id']) ?? fail('comment'),
     body: text(raw['body']) ?? '',
     url: text(raw['url']) ?? text(url),
     ...times(raw, 'createdAt', 'updatedAt', 'editedAt', 'archivedAt', 'resolvedAt'),
-    parentId: text(object(raw['parent'])?.['id']) ?? text(raw['parentId']),
+    parentId: linkedId(raw, 'parent'),
     user: userRef(raw['user'], raw['userId']),
-    issue: issueId
-      ? compact({
-          id: issueId,
-          identifier: text(issue?.['identifier']),
-          title: text(issue?.['title']),
-          url: text(issue?.['url']),
-          team: teamRef(issue?.['team'], issue?.['teamId']),
-        })
-      : undefined,
+    issue: issueRef(raw),
     projectId: text(raw['projectId']),
     projectUpdateId: text(raw['projectUpdateId']),
     initiativeUpdateId: text(raw['initiativeUpdateId']),
@@ -379,7 +394,7 @@ export function toTeam(value: unknown): LinearTeam {
     visibility: text(raw['visibility']),
     timezone: text(raw['timezone']),
     ...times(raw, 'createdAt', 'updatedAt', 'archivedAt'),
-    parentId: text(object(raw['parent'])?.['id']) ?? text(raw['parentId']),
+    parentId: linkedId(raw, 'parent'),
   })
 }
 
@@ -411,7 +426,7 @@ export function toCycle(value: unknown): LinearCycle {
     name: text(raw['name']),
     description: text(raw['description']),
     ...times(raw, 'startsAt', 'endsAt', 'completedAt', 'createdAt', 'updatedAt', 'archivedAt'),
-    teamId: text(object(raw['team'])?.['id']) ?? text(raw['teamId']),
+    teamId: linkedId(raw, 'team'),
   })
 }
 
@@ -423,8 +438,8 @@ export function toLabel(value: unknown): LinearLabel {
     color: text(raw['color']),
     description: text(raw['description']),
     isGroup: boolean(raw['isGroup']),
-    parentId: text(object(raw['parent'])?.['id']) ?? text(raw['parentId']),
-    teamId: text(object(raw['team'])?.['id']) ?? text(raw['teamId']),
+    parentId: linkedId(raw, 'parent'),
+    teamId: linkedId(raw, 'team'),
     ...times(raw, 'createdAt', 'updatedAt', 'archivedAt'),
   })
 }
@@ -438,7 +453,7 @@ export function toWorkflowState(value: unknown): LinearWorkflowState {
     color: text(raw['color']),
     description: text(raw['description']),
     position: number(raw['position']),
-    teamId: text(object(raw['team'])?.['id']) ?? text(raw['teamId']),
+    teamId: linkedId(raw, 'team'),
     ...times(raw, 'createdAt', 'updatedAt', 'archivedAt'),
   })
 }

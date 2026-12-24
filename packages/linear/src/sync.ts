@@ -126,6 +126,43 @@ interface ResourceOptions {
   record(node: unknown): MirrorRecord
 }
 
+function firstState(settings: Readonly<Record<string, Json>>, bounded: boolean): Cursor {
+  const since = bounded ? backfillStart(settings) : undefined
+  return { backfill: true, ...(since ? { since } : {}) }
+}
+
+/** The variables that each list query has. */
+function listVariables(
+  settings: Readonly<Record<string, Json>>,
+  { backfill, after, since }: Cursor,
+): Readonly<Record<string, unknown>> {
+  return {
+    first: pageSize(settings),
+    orderBy: 'updatedAt',
+    // A poll reads archived records too: an archive is a change of a record in the mirror.
+    includeArchived: !backfill || setting(settings, 'includeArchived') === true,
+    ...(after ? { after } : {}),
+    ...(since ? { filter: { updatedAt: { gt: since } } } : {}),
+  }
+}
+
+/** The newest `updatedAt` of the changes and of the pages before. */
+function newest(changes: readonly Change[], before: string | undefined): string | undefined {
+  let max = before
+  for (const change of changes) {
+    if (change.op === 'upsert') max = later(max, change.record.updatedAt)
+  }
+  return max
+}
+
+/** The Relay cursor of the next page, when there is one. */
+function nextCursor(page: Connection | undefined): string | undefined {
+  const info = page?.pageInfo
+  return info?.hasNextPage === true && is.nonEmptyString(info.endCursor)
+    ? info.endCursor
+    : undefined
+}
+
 /**
  * One stream of Linear records. Each pass reads `updatedAt > since`, newest first, page by
  * page. The cursor holds the place, so a pass that stops goes on from the same page.
@@ -137,35 +174,17 @@ function resource(options: ResourceOptions): SyncResource {
     ...(options.pollSeconds === undefined ? {} : { pollSeconds: options.pollSeconds }),
 
     async pull(context: SyncContext, cursor: string | undefined): Promise<SyncPage> {
-      const state: Cursor = readCursor(cursor) ?? {
-        backfill: true,
-        ...(options.bounded
-          ? (start => (start ? { since: start } : {}))(backfillStart(context.settings))
-          : {}),
-      }
+      const { settings } = context
+      const state = readCursor(cursor) ?? firstState(settings, options.bounded === true)
       const page = await gql<Connection>(context, options.list.document, options.list.field, {
         ...options.variables,
-        first: pageSize(context.settings),
-        orderBy: 'updatedAt',
-        // A poll reads archived records too: an archive is a change of a record in the mirror.
-        includeArchived: state.backfill
-          ? setting(context.settings, 'includeArchived') === true
-          : true,
-        ...(state.after ? { after: state.after } : {}),
-        ...(state.since ? { filter: { updatedAt: { gt: state.since } } } : {}),
+        ...listVariables(settings, state),
       })
       const nodes = is.array(page?.nodes) ? page.nodes : []
-      const changes: Change[] = []
-      let max = state.max
-      for (const node of nodes) {
-        const made = options.changes(node)
-        changes.push(...made)
-        for (const change of made) {
-          if (change.op === 'upsert') max = later(max, change.record.updatedAt)
-        }
-      }
-      const next = page?.pageInfo?.endCursor
-      if (page?.pageInfo?.hasNextPage === true && is.nonEmptyString(next) && next !== state.after) {
+      const changes = nodes.flatMap(node => options.changes(node))
+      const max = newest(changes, state.max)
+      const next = nextCursor(page)
+      if (next !== undefined && next !== state.after) {
         const more: Cursor = { ...state, after: next, ...(max ? { max } : {}) }
         return { changes, cursor: JSON.stringify(more), done: false }
       }
