@@ -1,0 +1,25 @@
+import { harness } from '@biscuit-ts/test-support'
+import { expect, it } from 'vitest'
+import { benchdog } from '../src/index.js'
+import { BASE_URL, benchdogRoutes, entry, world } from './fake-benchdog.js'
+
+async function setup() {
+  const state = world()
+  const h = await harness(benchdog, {
+    connection: { meta: { baseUrl: BASE_URL } },
+    settings: { auditPageSize: 2, backfillDays: 0 },
+    routes: service => void benchdogRoutes(service, state),
+  })
+  return { h, state }
+}
+
+it('reads the whole audit history of an environment that appears later', async () => {
+  const { h, state } = await setup()
+  const backfill = await h.sync('audit')
+  state.environments.push({ name: 'canary', protected: false, promotesTo: null })
+  state.audit.canary = [1, 2, 3, 4, 5].map(seq => entry('canary', seq))
+  const poll = await h.sync('audit', { cursor: backfill.pages.at(-1)?.nextPoll as string })
+  expect(poll.done).toBe(true)
+  expect(poll.records.map(record => record.id)).toEqual([5, 4, 3, 2, 1].map(seq => `canary/${seq}`))
+  expect(JSON.parse(poll.pages.at(-1)?.nextPoll ?? '{}').seqs.canary).toBe(5)
+})

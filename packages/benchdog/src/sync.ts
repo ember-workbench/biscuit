@@ -316,7 +316,8 @@ const audit: SyncResource = {
     if (environment === undefined) return advance(state, state.envs, state.index, [])
     const last = state.seqs[environment]
     try {
-      if (state.phase === 'poll' && last !== undefined) {
+      // With a `before`, a new environment is in the middle of its backfill.
+      if (state.phase === 'poll' && last !== undefined && state.before === undefined) {
         const news = await tail(context, environment, last)
         return advance(
           { ...state, seqs: { ...state.seqs, [environment]: news.top } },
