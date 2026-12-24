@@ -2,7 +2,7 @@ import { Sample } from 'docs-app/components/example'
 import ConnectorFacts from 'docs-app/components/connector-facts'
 import source from '../../samples/connectors/github.ts?raw'
 
-<template>
+const Intro = <template>
   <h1>GitHub</h1>
   <p class="lead">
     <code>@biscuit-ts/github</code>: each REST operation of the GitHub OpenAPI description as an
@@ -15,7 +15,9 @@ import source from '../../samples/connectors/github.ts?raw'
       The test fixtures are examples of the schema, or hand-made.
     </p>
   </div>
+</template>
 
+const WhatTheHostAppMustRegister = <template>
   <h2>What the host app must register</h2>
   <p>Register a GitHub App. It gives both identities: a person, and an install.</p>
   <div class="table-wrap" tabindex="0">
@@ -80,14 +82,18 @@ import source from '../../samples/connectors/github.ts?raw'
     connector checks that the person can reach that installation. A callback with no code is
     refused.
   </p>
+</template>
 
+const UseAPartOfTheConnector = <template>
   <h2>Use a part of the connector</h2>
   <p>
     The full package is 4.09 MB of JavaScript, not minified. Import the base and the groups that
     you need. The base is 50 KB. There are 48 groups.
   </p>
   <Sample @file="connectors/github.ts" @source={{source}} />
+</template>
 
+const SyncAndWebhooks = <template>
   <h2>Sync and webhooks</h2>
   <ul>
     <li><strong>Webhooks are the primary path.</strong> They carry each live change at once.</li>
@@ -107,7 +113,9 @@ import source from '../../samples/connectors/github.ts?raw'
     <code>#123</code>
     is not a reference.
   </p>
+</template>
 
+const Limits = <template>
   <h2>Limits</h2>
   <ul>
     <li>The default set has no action that returns a runner token or the secrets of a new GitHub App. Those actions are opt-in.</li>
@@ -121,7 +129,9 @@ import source from '../../samples/connectors/github.ts?raw'
     <li>The <code>reviews</code> resource finds a new review only when the pull request changes its update time.</li>
     <li>For a GitHub Enterprise Server, the OAuth grant and the references need <code>createGithub(&lbrace; baseUrl &rbrace;)</code>.</li>
   </ul>
+</template>
 
+const NotVerifiedAgainstTheLiveService = <template>
   <h2>Not verified against the live service</h2>
   <p>The package states one fact: nothing ran against GitHub. That includes:</p>
   <ul>
@@ -131,4 +141,18 @@ import source from '../../samples/connectors/github.ts?raw'
     <li>The rate limit headers.</li>
   </ul>
   <p class="next">Next: <a href="#/slack">Slack</a>.</p>
+</template>
+
+<template>
+  <Intro />
+
+  <WhatTheHostAppMustRegister />
+
+  <UseAPartOfTheConnector />
+
+  <SyncAndWebhooks />
+
+  <Limits />
+
+  <NotVerifiedAgainstTheLiveService />
 </template>

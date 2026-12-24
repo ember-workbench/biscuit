@@ -7,7 +7,7 @@
 //
 // Nothing here calls the network.
 import { createBiscuit, memoryStore } from '@biscuit-ts/core'
-import type { Approval, Biscuit, Caller, Connection, Policy } from '@biscuit-ts/core'
+import type { Approval, Biscuit, Caller, Connection, MirrorRecord, Policy } from '@biscuit-ts/core'
 import { githubConnector, pullRecord } from '@biscuit-ts/github/base'
 import { messageRecord, slack } from '@biscuit-ts/slack'
 import { createHandler } from '@biscuit-ts/server'
@@ -57,15 +57,12 @@ export interface BackendOptions {
   readonly seed?: boolean
 }
 
-/** Makes the runtime, connects the two fake services with a token and seeds the mirror. */
-export async function createBackend(options: BackendOptions = {}): Promise<Backend> {
-  const caller: Caller = { tenant: 'acme', userId: 'visitor', agent: 'scripted-agent' }
-  const posted: Backend['posted'] = []
+type Posted = Backend['posted']
 
-  const github = fakeService({ baseUrl: 'https://api.github.com' }).on('GET', '/user', githubUser)
-
+/** A fake Slack that keeps each message it gets in `posted`. */
+function fakeSlack(posted: Posted): FakeService {
   let clock = 1797000100
-  const slackService = fakeService({ baseUrl: 'https://slack.com/api' })
+  return fakeService({ baseUrl: 'https://slack.com/api' })
     .on('POST', '/auth.test', slackAuthTest)
     .on('POST', '/chat.postMessage', request => {
       const body = request.body as { channel?: string; text?: string }
@@ -82,32 +79,21 @@ export async function createBackend(options: BackendOptions = {}): Promise<Backe
         message: { type: 'message', bot_id: 'B0BOT', text: message.text, ts: message.ts },
       }
     })
+}
 
-  const services: Record<string, FakeService> = {
-    [github.origin]: github,
-    [slackService.origin]: slackService,
-  }
-  // The `fetch` of the runtime. A request to another origin fails: the page has no real service.
-  const serviceFetch: typeof fetch = (input, init) => {
+/** The `fetch` of the runtime. A request to another origin fails: the page has no real service. */
+function fetchOf(all: readonly FakeService[]): typeof fetch {
+  return (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input))
-    const service = services[url.origin]
+    const service = all.find(({ origin }) => origin === url.origin)
     if (!service) return Promise.reject(new Error(`The demo has no fake service at ${url.origin}`))
     return service.fetch(input, init)
   }
+}
 
-  const biscuit = createBiscuit({
-    // The base of the GitHub connector with no REST action group: auth, mapping, references
-    // and the two GraphQL actions. The Slack connector has no smaller entry.
-    connectors: [githubConnector({ actions: [] }), slack],
-    store: memoryStore(),
-    secrets: async () => undefined,
-    fetch: serviceFetch,
-    policy: demoPolicy,
-    http: { sleep: async () => undefined },
-  })
-
-  // Each connection comes from the token flow of its connector, against the fake service.
-  const connections = {
+/** Each connection comes from the token flow of its connector, against the fake service. */
+async function connect(biscuit: Biscuit, caller: Caller): Promise<Backend['connections']> {
+  return {
     github: await biscuit.connections.createWithToken('github', {
       caller,
       kind: 'user',
@@ -119,16 +105,33 @@ export async function createBackend(options: BackendOptions = {}): Promise<Backe
       credentials: { accessToken: 'fake-slack-token' },
     }),
   }
+}
 
-  if (options.seed !== false) {
-    // `apply` writes the mirror and runs the link pass, as a sync page or a webhook does.
-    await biscuit.apply(connections.github, [
-      { op: 'upsert', record: pullRecord(pullRequest.body) },
-    ])
-    const message = messageRecord(slackMessage.body, CHANNEL, { workspaceUrl: WORKSPACE_URL })
-    if (message) await biscuit.apply(connections.slack, [{ op: 'upsert', record: message }])
-  }
+/** Writes one record to the mirror, and runs the link pass, as a sync page or a webhook does. */
+function mirror(biscuit: Biscuit, connection: Connection, record: MirrorRecord): Promise<void> {
+  return biscuit.apply(connection, [{ op: 'upsert', record }])
+}
 
+async function seed(biscuit: Biscuit, connections: Backend['connections']): Promise<void> {
+  await mirror(biscuit, connections.github, pullRecord(pullRequest.body))
+  const message = messageRecord(slackMessage.body, CHANNEL, { workspaceUrl: WORKSPACE_URL })
+  if (message) await mirror(biscuit, connections.slack, message)
+}
+
+/** Writes the message of an approved `chat.postMessage` to the mirror. */
+async function mirrorPosted(
+  biscuit: Biscuit,
+  slack: Connection,
+  approval: Approval,
+): Promise<void> {
+  const output = approval.result as { channel?: string; message?: Record<string, unknown> }
+  if (!output?.channel || !output.message) return
+  const record = messageRecord(output.message, output.channel, { workspaceUrl: WORKSPACE_URL })
+  if (record) await mirror(biscuit, slack, record)
+}
+
+/** The web handler as a `fetch`. */
+function apiFetchOf(biscuit: Biscuit, caller: Caller, slack: Connection): typeof fetch {
   const handler = createHandler(biscuit, {
     publicUrl: 'https://biscuit.invalid',
     authenticate: () => caller,
@@ -136,7 +139,7 @@ export async function createBackend(options: BackendOptions = {}): Promise<Backe
     canApprove: () => true,
     canManageConnections: () => true,
   })
-  const apiFetch: typeof fetch = async (input, init) => {
+  return async (input, init) => {
     const request = new Request(input, init)
     const response = await handler(request)
     // In production, Slack sends a `message` event after a post, and the webhook route writes
@@ -145,18 +148,35 @@ export async function createBackend(options: BackendOptions = {}): Promise<Backe
     const approve = /\/approvals\/[^/]+\/approve$/.test(new URL(request.url).pathname)
     if (request.method === 'POST' && approve && response.ok) {
       const { approval } = (await response.clone().json()) as { approval: Approval }
-      if (approval.state === 'approved') await mirrorPosted(approval)
+      if (approval.state === 'approved') await mirrorPosted(biscuit, slack, approval)
     }
     return response
   }
-  const client = createClient({ baseUrl: API_URL, fetch: apiFetch })
+}
 
-  async function mirrorPosted(approval: Approval): Promise<void> {
-    const output = approval.result as { channel?: string; message?: Record<string, unknown> }
-    if (!output?.channel || !output.message) return
-    const record = messageRecord(output.message, output.channel, { workspaceUrl: WORKSPACE_URL })
-    if (record) await biscuit.apply(connections.slack, [{ op: 'upsert', record }])
-  }
+/** Makes the runtime, connects the two fake services with a token and seeds the mirror. */
+export async function createBackend(options: BackendOptions = {}): Promise<Backend> {
+  const caller: Caller = { tenant: 'acme', userId: 'visitor', agent: 'scripted-agent' }
+  const posted: Backend['posted'] = []
+
+  const github = fakeService({ baseUrl: 'https://api.github.com' }).on('GET', '/user', githubUser)
+
+  const slackService = fakeSlack(posted)
+
+  const biscuit = createBiscuit({
+    // The base of the GitHub connector with no REST action group: auth, mapping, references
+    // and the two GraphQL actions. The Slack connector has no smaller entry.
+    connectors: [githubConnector({ actions: [] }), slack],
+    store: memoryStore(),
+    secrets: async () => undefined,
+    fetch: fetchOf([github, slackService]),
+    policy: demoPolicy,
+    http: { sleep: async () => undefined },
+  })
+
+  const connections = await connect(biscuit, caller)
+  if (options.seed !== false) await seed(biscuit, connections)
+  const apiFetch = apiFetchOf(biscuit, caller, connections.slack)
 
   return {
     biscuit,
@@ -164,7 +184,7 @@ export async function createBackend(options: BackendOptions = {}): Promise<Backe
     github,
     slack: slackService,
     fetch: apiFetch,
-    client,
+    client: createClient({ baseUrl: API_URL, fetch: apiFetch }),
     connections,
     posted,
   }

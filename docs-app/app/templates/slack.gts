@@ -2,7 +2,7 @@ import { Sample } from 'docs-app/components/example'
 import ConnectorFacts from 'docs-app/components/connector-facts'
 import source from '../../samples/connectors/slack.ts?raw'
 
-<template>
+const Intro = <template>
   <h1>Slack</h1>
   <p class="lead">
     <code>@biscuit-ts/slack</code>: one action for each method of the Slack Web API, and a mirror
@@ -15,7 +15,9 @@ import source from '../../samples/connectors/slack.ts?raw'
       response types of the SDK.
     </p>
   </div>
+</template>
 
+const WhatTheHostAppMustRegister = <template>
   <h2>What the host app must register</h2>
   <p>
     Make a Slack app at
@@ -64,7 +66,9 @@ import source from '../../samples/connectors/slack.ts?raw'
     too: the person who sees it is not the caller.
   </p>
   <Sample @file="connectors/slack.ts" @source={{source}} />
+</template>
 
+const SyncAndWebhooks = <template>
   <h2>Sync and webhooks</h2>
   <ul>
     <li>The first pass reads the last 90 days of history (<code>backfillDays</code>), and no more.</li>
@@ -88,7 +92,9 @@ import source from '../../samples/connectors/slack.ts?raw'
     <code>filterQuery</code>
     can hide a private channel: return only the channel ids that the caller can see.
   </p>
+</template>
 
+const Limits = <template>
   <h2>Limits</h2>
   <ul>
     <li>The package has no smaller entry. It is one module of 2.25 MB, not minified.</li>
@@ -98,7 +104,9 @@ import source from '../../samples/connectors/slack.ts?raw'
     <li>An action that needs another scope fails with <code>UPSTREAM</code>. The error names the scope.</li>
     <li><code>users.setPhoto</code> has no action. Three more actions drop a binary key.</li>
   </ul>
+</template>
 
+const NotVerifiedAgainstTheLiveService = <template>
   <h2>Not verified against the live service</h2>
   <ul>
     <li>The OAuth v2 URLs, the <code>user_scope</code> parameter and the shape of the token answer for a person.</li>
@@ -113,4 +121,16 @@ import source from '../../samples/connectors/slack.ts?raw'
     <li>The risk of the methods that are new in the SDK. Their names gave the risk.</li>
   </ul>
   <p class="next">Next: <a href="#/linear">Linear</a>.</p>
+</template>
+
+<template>
+  <Intro />
+
+  <WhatTheHostAppMustRegister />
+
+  <SyncAndWebhooks />
+
+  <Limits />
+
+  <NotVerifiedAgainstTheLiveService />
 </template>

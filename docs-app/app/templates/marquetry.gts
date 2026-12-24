@@ -3,7 +3,7 @@ import FakeApi from 'docs-app/components/fake-api'
 import MarquetryDemo from 'docs-app/components/demos/marquetry-demo'
 import source from 'docs-app/components/demos/marquetry-demo.gts?raw'
 
-<template>
+const Intro = <template>
   <h1>Marquetry</h1>
   <p class="lead">
     <code>@biscuit-ts/marquetry</code>
@@ -24,7 +24,9 @@ import source from 'docs-app/components/demos/marquetry-demo.gts?raw'
     service first: see
     <a href="#/ember">Ember</a>.
   </p>
+</template>
 
+const TheCatalogEntries = <template>
   <h2>The catalog entries</h2>
   <div class="table-wrap" tabindex="0">
     <table>
@@ -50,7 +52,9 @@ import source from 'docs-app/components/demos/marquetry-demo.gts?raw'
     The model passes only a reference. The app loads the record, so the policy of the host app
     applies and the content is the real record.
   </p>
+</template>
 
+const ALiveExample = <template>
   <h2>A live example</h2>
   <div class="notice">
     <p>
@@ -71,7 +75,9 @@ import source from 'docs-app/components/demos/marquetry-demo.gts?raw'
     <a href="#/demo">demo</a>
     shows the approval entry with a real pending write.
   </p>
+</template>
 
+const TheApprovalEntry = <template>
   <h2>The approval entry</h2>
   <ul>
     <li><strong>Only a person approves.</strong> A click calls the <code>biscuit</code> service, with the session of your app.</li>
@@ -85,14 +91,18 @@ import source from 'docs-app/components/demos/marquetry-demo.gts?raw'
   <p>
     Do not add a catalog action that approves. Do not give the approve route to an agent.
   </p>
+</template>
 
+const TextAndAddresses = <template>
   <h2>Text and addresses</h2>
   <ul>
     <li>Each text of a record, of a tool result or of a prop is shown as text. It is never markup.</li>
     <li>Only an <code>http:</code> or <code>https:</code> address opens.</li>
     <li>A card of inline props loads no image. An image address of a model could carry data to another host.</li>
   </ul>
+</template>
 
+const ToolComponents = <template>
   <h2>Tool components</h2>
   <p>
     The chat of Marquetry takes a map from a tool name to a component.
@@ -119,14 +129,18 @@ import source from 'docs-app/components/demos/marquetry-demo.gts?raw'
     also has its own gate for a tool call. That gate is not a Biscuit approval: the policy of
     your app still decides each write.
   </p>
+</template>
 
+const ThePromptFragment = <template>
   <h2>The prompt fragment</h2>
   <p>
     <code>biscuitPromptFor(catalog)</code>
     gives text for the system prompt. It lists each Biscuit entry of the catalog, the entry for
     each tool, and the rules. It copies no description, so it cannot drift from the catalog.
   </p>
+</template>
 
+const LimitsOfThisVersion = <template>
   <h2>Limits of this version</h2>
   <ul>
     <li>No test of the package renders the real chat of Marquetry. A type check proves that the map fits.</li>
@@ -137,4 +151,22 @@ import source from 'docs-app/components/demos/marquetry-demo.gts?raw'
     <li>This guide shows no tool component live. It has no chat.</li>
   </ul>
   <p class="next">Next: <a href="#/rails-django">Rails and Django</a>.</p>
+</template>
+
+<template>
+  <Intro />
+
+  <TheCatalogEntries />
+
+  <ALiveExample />
+
+  <TheApprovalEntry />
+
+  <TextAndAddresses />
+
+  <ToolComponents />
+
+  <ThePromptFragment />
+
+  <LimitsOfThisVersion />
 </template>

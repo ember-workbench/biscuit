@@ -7,7 +7,7 @@ import typed from '../../samples/agents/typed.ts?raw'
 import mcpHttp from '../../samples/agents/mcp-http.ts?raw'
 import mcpStdio from '../../samples/agents/mcp-stdio.ts?raw'
 
-<template>
+const Intro = <template>
   <h1>Agents: tools and MCP</h1>
   <p class="lead">
     <code>@biscuit-ts/tools</code>
@@ -15,7 +15,9 @@ import mcpStdio from '../../samples/agents/mcp-stdio.ts?raw'
     <code>@biscuit-ts/mcp</code>
     serves the same tools as an MCP server.
   </p>
+</template>
 
+const CreateTools = <template>
   <h2><code>createTools</code></h2>
   <p>
     One connector can have 1,300 actions. A model cannot hold 1,300 tools. So the agent gets
@@ -76,7 +78,9 @@ import mcpStdio from '../../samples/agents/mcp-stdio.ts?raw'
     No tool approves an approval. No tool returns credentials. No tool takes a tenant or a user
     as input.
   </p>
+</template>
 
+const Adapters = <template>
   <h2>Adapters</h2>
   <p>
     Each adapter maps the tools to the shape of one SDK, and gives a function that runs a call.
@@ -95,11 +99,15 @@ import mcpStdio from '../../samples/agents/mcp-stdio.ts?raw'
   <p>
     These samples compile against the typings of the three SDKs. No sample called a model.
   </p>
+</template>
 
+const TypedCallsFromYourOwnCode = <template>
   <h2>Typed calls from your own code</h2>
   <p>The codegen writes the input and the output type of each action.</p>
   <Sample @file="agents/typed.ts" @source={{typed}} />
+</template>
 
+const MCP = <template>
   <h2>MCP</h2>
   <p>
     An MCP client lists the same tools, with the same names and schemas. Each tool has the MCP
@@ -116,4 +124,16 @@ import mcpStdio from '../../samples/agents/mcp-stdio.ts?raw'
   <Sample @file="agents/mcp-stdio.ts" @source={{mcpStdio}} />
   <p>The stdio server is for a local client. The process serves one caller.</p>
   <p class="next">Next: <a href="#/server">The web process</a>.</p>
+</template>
+
+<template>
+  <Intro />
+
+  <CreateTools />
+
+  <Adapters />
+
+  <TypedCallsFromYourOwnCode />
+
+  <MCP />
 </template>

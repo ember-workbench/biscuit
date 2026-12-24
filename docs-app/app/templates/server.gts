@@ -4,13 +4,15 @@ import adapters from '../../samples/server/adapters.ts?raw'
 import secrets from '../../samples/server/secrets.ts?raw'
 import client from '../../samples/server/client.ts?raw'
 
-<template>
+const Intro = <template>
   <h1>The web process</h1>
   <p class="lead">
     <code>@biscuit-ts/server</code>
     is one Fetch handler. It serves the action and query API, the OAuth flow and the webhooks.
   </p>
+</template>
 
+const CreateHandler = <template>
   <h2><code>createHandler</code></h2>
   <Sample @file="server/handler.ts" @source={{handler}} />
   <p>
@@ -22,7 +24,9 @@ import client from '../../samples/server/client.ts?raw'
     <code>Host</code>
     header. The handler writes no log.
   </p>
+</template>
 
+const Routes = <template>
   <h2>Routes</h2>
   <p>Each path is relative to the base path, <code>/biscuit</code> by default.</p>
   <div class="table-wrap" tabindex="0">
@@ -49,7 +53,9 @@ import client from '../../samples/server/client.ts?raw'
     </table>
   </div>
   <p>An answer that is not 2xx is an RFC 9457 problem document with a <code>code</code>.</p>
+</template>
 
+const WhoCanDoWhat = <template>
   <h2>Who can do what</h2>
   <p>Your app owns the policy. The handler adds three checks. Each one fails closed.</p>
   <ul>
@@ -74,7 +80,9 @@ import client from '../../samples/server/client.ts?raw'
       <code>install</code>.
     </li>
   </ul>
+</template>
 
+const Adapters = <template>
   <h2>Adapters</h2>
   <p>
     The handler takes a Fetch
@@ -85,7 +93,9 @@ import client from '../../samples/server/client.ts?raw'
     have one each.
   </p>
   <Sample @file="server/adapters.ts" @source={{adapters}} />
+</template>
 
+const TheOAuthStateCookie = <template>
   <h2>The OAuth state cookie</h2>
   <ol>
     <li>The browser calls <code>POST /connections/github/start</code>. The answer has the URL of the service.</li>
@@ -116,7 +126,9 @@ import client from '../../samples/server/client.ts?raw'
     and no
     <code>session</code>, the two OAuth routes answer 500.
   </p>
+</template>
 
+const CSRFAndCORS = <template>
   <h2>CSRF and CORS</h2>
   <ul>
     <li>
@@ -135,7 +147,9 @@ import client from '../../samples/server/client.ts?raw'
     <li>A listed origin gets its own value in the CORS header, never <code>*</code>.</li>
   </ul>
   <p>Keep your session cookie <code>SameSite=Lax</code> or <code>Strict</code>. The origin check is the second defence.</p>
+</template>
 
+const SecretsTheEnvironmentOrTill = <template>
   <h2>Secrets: the environment, or Till</h2>
   <p>
     A connector reads its client id, its client secret and its signing secret from a secret
@@ -150,7 +164,9 @@ import client from '../../samples/server/client.ts?raw'
     <code>till.yml</code>
     for GitHub and Slack.
   </p>
+</template>
 
+const TheTypedClient = <template>
   <h2>The typed client</h2>
   <p>
     <code>@biscuit-ts/server/client</code>
@@ -158,4 +174,24 @@ import client from '../../samples/server/client.ts?raw'
   </p>
   <Sample @file="server/client.ts" @source={{client}} />
   <p class="next">Next: <a href="#/worker">The worker</a>.</p>
+</template>
+
+<template>
+  <Intro />
+
+  <CreateHandler />
+
+  <Routes />
+
+  <WhoCanDoWhat />
+
+  <Adapters />
+
+  <TheOAuthStateCookie />
+
+  <CSRFAndCORS />
+
+  <SecretsTheEnvironmentOrTill />
+
+  <TheTypedClient />
 </template>

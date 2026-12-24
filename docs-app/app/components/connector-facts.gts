@@ -1,4 +1,5 @@
 // The facts of one connector, computed from the built package by scripts/connector-data.mjs.
+import type { TOC } from '@ember/component/template-only'
 import Component from '@glimmer/component'
 import data from '../../.generated/connectors.json'
 
@@ -35,6 +36,112 @@ const authType = (type: string): string => AUTH_TYPES[type] ?? type
 const kindText = (kind: string): string => KINDS[kind] ?? kind
 const list = (items: readonly string[]): string => (items.length ? items.join(', ') : 'none')
 
+const RiskTable: TOC<{ Args: { id: string; second?: string; facts: Facts; secondFacts?: Facts } }> = <template><div class="table-wrap" tabindex="0">
+    <table class="risk-table">
+      <caption>Actions by risk</caption>
+      <thead>
+        <tr>
+          <th scope="col">Connector</th>
+          <th scope="col">read</th>
+          <th scope="col">write</th>
+          <th scope="col">public</th>
+          <th scope="col">destructive</th>
+          <th scope="col">Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr data-facts-risks>
+          <th scope="row"><code>{{@id}}</code></th>
+          <td>{{@facts.risks.read}}</td>
+          <td>{{@facts.risks.write}}</td>
+          <td>{{@facts.risks.public}}</td>
+          <td>{{@facts.risks.destructive}}</td>
+          <td data-facts-total>{{@facts.actions}}</td>
+        </tr>
+        {{#if @secondFacts}}
+          <tr>
+            <th scope="row"><code>{{@second}}</code></th>
+            <td>{{@secondFacts.risks.read}}</td>
+            <td>{{@secondFacts.risks.write}}</td>
+            <td>{{@secondFacts.risks.public}}</td>
+            <td>{{@secondFacts.risks.destructive}}</td>
+            <td>{{@secondFacts.actions}}</td>
+          </tr>
+        {{/if}}
+      </tbody>
+    </table>
+  </div>
+</template>
+
+const AuthTable: TOC<{ Args: { auth: Facts['auth'] } }> = <template><div class="table-wrap" tabindex="0">
+    <table>
+      <caption>Ways to connect</caption>
+      <thead>
+        <tr>
+          <th scope="col">How</th>
+          <th scope="col">Who the connection acts as</th>
+          <th scope="col">Label</th>
+          <th scope="col">Secrets that the host app gives</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{#each @auth as |auth|}}
+          <tr>
+            <td>{{authType auth.type}}</td>
+            <td>{{kindText auth.kind}} (<code>{{auth.kind}}</code>)</td>
+            <td>{{if auth.label auth.label "—"}}</td>
+            <td>{{list auth.secrets}}</td>
+          </tr>
+        {{/each}}
+      </tbody>
+    </table>
+  </div>
+</template>
+
+const TypeTable: TOC<{ Args: { types: Facts['types'] } }> = <template><div class="table-wrap" tabindex="0">
+    <table>
+      <caption>Mirrored types</caption>
+      <thead>
+        <tr>
+          <th scope="col">Native type</th>
+          <th scope="col">Shared type</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{#each @types as |type|}}
+          <tr>
+            <td><code>{{type.name}}</code></td>
+            <td>{{if type.shared type.shared "none"}}</td>
+          </tr>
+        {{/each}}
+      </tbody>
+    </table>
+  </div>
+</template>
+
+const SyncTable: TOC<{ Args: { sync: Facts['sync'] } }> = <template><div class="table-wrap" tabindex="0">
+    <table>
+      <caption>Sync resources</caption>
+      <thead>
+        <tr>
+          <th scope="col">Resource</th>
+          <th scope="col">Types</th>
+          <th scope="col">Poll</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{#each @sync as |resource|}}
+          <tr>
+            <td><code>{{resource.name}}</code></td>
+            <td>{{list resource.types}}</td>
+            <td>{{pollText resource.pollSeconds}}</td>
+          </tr>
+        {{/each}}
+      </tbody>
+    </table>
+  </div>
+</template>
+
 export default class ConnectorFacts extends Component<{
   Args: { id: string; second?: string }
 }> {
@@ -55,104 +162,10 @@ export default class ConnectorFacts extends Component<{
         A script reads the built package and writes these tables
         (<code>docs-app/scripts/connector-data.mjs</code>). So they show what the code has.
       </p>
-      <div class="table-wrap" tabindex="0">
-        <table class="risk-table">
-          <caption>Actions by risk</caption>
-          <thead>
-            <tr>
-              <th scope="col">Connector</th>
-              <th scope="col">read</th>
-              <th scope="col">write</th>
-              <th scope="col">public</th>
-              <th scope="col">destructive</th>
-              <th scope="col">Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr data-facts-risks>
-              <th scope="row"><code>{{@id}}</code></th>
-              <td>{{this.facts.risks.read}}</td>
-              <td>{{this.facts.risks.write}}</td>
-              <td>{{this.facts.risks.public}}</td>
-              <td>{{this.facts.risks.destructive}}</td>
-              <td data-facts-total>{{this.facts.actions}}</td>
-            </tr>
-            {{#if this.second}}
-              <tr>
-                <th scope="row"><code>{{@second}}</code></th>
-                <td>{{this.second.risks.read}}</td>
-                <td>{{this.second.risks.write}}</td>
-                <td>{{this.second.risks.public}}</td>
-                <td>{{this.second.risks.destructive}}</td>
-                <td>{{this.second.actions}}</td>
-              </tr>
-            {{/if}}
-          </tbody>
-        </table>
-      </div>
-      <div class="table-wrap" tabindex="0">
-        <table>
-          <caption>Ways to connect</caption>
-          <thead>
-            <tr>
-              <th scope="col">How</th>
-              <th scope="col">Who the connection acts as</th>
-              <th scope="col">Label</th>
-              <th scope="col">Secrets that the host app gives</th>
-            </tr>
-          </thead>
-          <tbody>
-            {{#each this.facts.auth as |auth|}}
-              <tr>
-                <td>{{authType auth.type}}</td>
-                <td>{{kindText auth.kind}} (<code>{{auth.kind}}</code>)</td>
-                <td>{{if auth.label auth.label "—"}}</td>
-                <td>{{list auth.secrets}}</td>
-              </tr>
-            {{/each}}
-          </tbody>
-        </table>
-      </div>
-      <div class="table-wrap" tabindex="0">
-        <table>
-          <caption>Mirrored types</caption>
-          <thead>
-            <tr>
-              <th scope="col">Native type</th>
-              <th scope="col">Shared type</th>
-            </tr>
-          </thead>
-          <tbody>
-            {{#each this.facts.types as |type|}}
-              <tr>
-                <td><code>{{type.name}}</code></td>
-                <td>{{if type.shared type.shared "none"}}</td>
-              </tr>
-            {{/each}}
-          </tbody>
-        </table>
-      </div>
-      <div class="table-wrap" tabindex="0">
-        <table>
-          <caption>Sync resources</caption>
-          <thead>
-            <tr>
-              <th scope="col">Resource</th>
-              <th scope="col">Types</th>
-              <th scope="col">Poll</th>
-            </tr>
-          </thead>
-          <tbody>
-            {{#each this.facts.sync as |resource|}}
-              <tr>
-                <td><code>{{resource.name}}</code></td>
-                <td>{{list resource.types}}</td>
-                <td>{{pollText resource.pollSeconds}}</td>
-              </tr>
-            {{/each}}
-          </tbody>
-        </table>
-      </div>
+      <RiskTable @id={{@id}} @second={{@second}} @facts={{this.facts}} @secondFacts={{this.second}} />
+      <AuthTable @auth={{this.facts.auth}} />
+      <TypeTable @types={{this.facts.types}} />
+      <SyncTable @sync={{this.facts.sync}} />
       <p data-facts-webhooks>
         {{#if this.facts.webhooks}}
           The connector takes webhooks.

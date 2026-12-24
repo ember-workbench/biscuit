@@ -51,7 +51,11 @@ const anchors = () => {
 
 /** The entries of one page template: `route` is its route name (`states`). Code blocks are not searched. */
 export function entriesOf(route: string, source: string): GuideEntry[] {
-  const markup = source.slice(source.indexOf('<template>')).replace(/<pre[\s\S]*?<\/pre>/g, '')
+  const markup = source
+    .slice(source.indexOf('<template>'))
+    // A page has a template for each section, in the order of the page.
+    .replace(/<\/template>[^<]*<template>/g, '')
+    .replace(/<pre[\s\S]*?<\/pre>/g, '')
   // [before, tag, heading, body, tag, heading, body, …]
   const parts = markup.split(/<(h[1-3])\b[^>]*>([\s\S]*?)<\/\1>/)
   const entries: GuideEntry[] = []

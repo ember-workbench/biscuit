@@ -3,14 +3,18 @@ import acme from '../../samples/connector/acme.ts?raw'
 import codegen from '../../samples/connector/biscuit.codegen.ts?raw'
 import conformance from '../../samples/tests/acme-conformance.test.ts?raw'
 
-<template>
+const Intro = <template>
+{{! The left edge: the code samples of this page start there, so no text loses its indent. }}
   <h1>Write a connector</h1>
   <p class="lead">
     A connector is plain data and a few functions. The SDK is
     <code>@biscuit-ts/core</code>. The codegen writes the actions from a schema. The test kit
     proves the result.
   </p>
+</template>
 
+const TheSDK = <template>
+{{! The left edge: the code samples of this page start there, so no text loses its indent. }}
   <h2>The SDK</h2>
   <p>
     The sample below is a whole connector for a made-up service. It has one way to connect, two
@@ -72,7 +76,9 @@ import conformance from '../../samples/tests/acme-conformance.test.ts?raw'
     <li>Give each record a <code>scope</code>: the container that decides who can see it.</li>
     <li>Put no token in an output, an error or a log line.</li>
   </ul>
+</template>
 
+const Codegen = <template>
   <h2>Codegen</h2>
   <p>
     <code>@biscuit-ts/codegen</code>
@@ -93,7 +99,10 @@ biscuit-codegen --check    # writes nothing, and fails when the files on disk ar
     The config file above compiles in the guide tests. The guide does not run the CLI on it: the
     schema file of the made-up service does not exist.
   </p>
+</template>
 
+const TheTestKit = <template>
+{{! The left edge: the code samples of this page start there, so no text loses its indent. }}
   <h2>The test kit</h2>
   <p>
     <code>@biscuit-ts/test-support</code>
@@ -116,7 +125,10 @@ biscuit-codegen --check    # writes nothing, and fails when the files on disk ar
       recorded.
     </p>
   </div>
+</template>
 
+const The20ConformanceChecks = <template>
+{{! The left edge: the code samples of this page start there, so no text loses its indent. }}
   <h2>The 20 conformance checks</h2>
   <div class="table-wrap" tabindex="0">
     <table>
@@ -151,7 +163,10 @@ biscuit-codegen --check    # writes nothing, and fails when the files on disk ar
     A check that does not apply shows as skipped, with the reason. The seven connectors of the
     repository pass the same suite.
   </p>
+</template>
 
+const WhatTheSuiteDoesNotProve = <template>
+{{! The left edge: the code samples of this page start there, so no text loses its indent. }}
   <h2>What the suite does not prove</h2>
   <ul>
     <li>It runs against a fake service. It does not prove that the real service answers the same.</li>
@@ -159,4 +174,18 @@ biscuit-codegen --check    # writes nothing, and fails when the files on disk ar
     <li>State what you did not verify, as the connector pages of this guide do.</li>
   </ul>
   <p class="next">Back to <a href="#/">What Biscuit is</a>.</p>
+</template>
+
+<template>
+  <Intro />
+
+  <TheSDK />
+
+  <Codegen />
+
+  <TheTestKit />
+
+  <The20ConformanceChecks />
+
+  <WhatTheSuiteDoesNotProve />
 </template>
