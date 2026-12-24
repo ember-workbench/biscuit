@@ -180,6 +180,33 @@ function originOf(value: string): string | undefined {
   }
 }
 
+/** Reads a body, and stops when it is over the limit. */
+async function readCapped(
+  body: ReadableStream<Uint8Array>,
+  maxBytes: number,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const chunks: Uint8Array[] = []
+  let size = 0
+  const reader = body.getReader()
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > maxBytes) {
+      reader.cancel().catch(() => undefined)
+      throw new HttpError('PAYLOAD_TOO_LARGE', 'The body is too large.')
+    }
+    chunks.push(value)
+  }
+  const bytes = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return bytes
+}
+
 function sameRequester(approval: Approval, caller: Caller): boolean {
   if (approval.caller.userId !== undefined || caller.userId !== undefined) {
     return approval.caller.userId === caller.userId
@@ -246,10 +273,14 @@ export function createHandler(biscuit: Biscuit, options: HandlerOptions): Biscui
 
   // ── Bodies ──
 
-  async function readBytes(request: Request): Promise<Uint8Array> {
-    const declared = Number(request.headers.get('content-length') ?? '0')
-    if (declared > maxBodyBytes) {
+  async function readBytes(request: Request): Promise<Uint8Array<ArrayBuffer>> {
+    const declared = request.headers.get('content-length')
+    if (Number(declared ?? '0') > maxBodyBytes) {
       throw new HttpError('PAYLOAD_TOO_LARGE', 'The body is too large.')
+    }
+    // A body with no declared length can have no end, so the limit applies while it comes in.
+    if (declared === null && request.body && !request.bodyUsed) {
+      return readCapped(request.body, maxBodyBytes)
     }
     const bytes = new Uint8Array(await request.arrayBuffer())
     if (bytes.byteLength > maxBodyBytes) {
@@ -682,6 +713,8 @@ export function createHandler(biscuit: Biscuit, options: HandlerOptions): Biscui
 
   type FetchHandler = (request: Request) => Promise<Response>
   let mcpHandler: Promise<FetchHandler> | undefined
+  /** The request of the host app, for each request that the handler made again. */
+  const firstRequests = new WeakMap<Request, Request>()
 
   function loadMcp(): Promise<FetchHandler> {
     // The import runs only with the `mcp` option, so the package stays an optional peer.
@@ -689,7 +722,7 @@ export function createHandler(biscuit: Biscuit, options: HandlerOptions): Biscui
       ({ createMcpHandler }) =>
         createMcpHandler(biscuit, {
           ...(is.plainObject(options.mcp) ? options.mcp : {}),
-          authenticate: request => options.authenticate(request),
+          authenticate: request => options.authenticate(firstRequests.get(request) ?? request),
         }),
       () => {
         mcpHandler = undefined
@@ -700,10 +733,16 @@ export function createHandler(biscuit: Biscuit, options: HandlerOptions): Biscui
   }
 
   async function mcp(request: Request): Promise<Response> {
-    if (Number(request.headers.get('content-length') ?? '0') > maxBodyBytes) {
+    const declared = request.headers.get('content-length')
+    if (Number(declared ?? '0') > maxBodyBytes) {
       throw new HttpError('PAYLOAD_TOO_LARGE', 'The body is too large.')
     }
-    const response = await (await loadMcp())(request)
+    let limited = request
+    if (declared === null && request.body) {
+      limited = new Request(request, { body: await readBytes(request) })
+      firstRequests.set(limited, request)
+    }
+    const response = await (await loadMcp())(limited)
     // A new response: its headers can change.
     return new Response(response.body, response)
   }
