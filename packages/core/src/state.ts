@@ -42,6 +42,15 @@ function invalid(): never {
   throw new BiscuitError('INVALID_INPUT', 'The OAuth state is invalid or expired.')
 }
 
+/** Encrypts the PKCE verifier (AES-256-GCM). The nonce of the state is bound to it. */
+function seal(encrypt: Buffer, verifier: string, nonce: string): string {
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', encrypt, iv)
+  cipher.setAAD(Buffer.from(nonce))
+  const text = Buffer.concat([cipher.update(verifier, 'utf8'), cipher.final()])
+  return Buffer.concat([iv, cipher.getAuthTag(), text]).toString('base64url')
+}
+
 /** Makes the signed, expiring `state` of an OAuth flow. The verifier is encrypted (AES-256-GCM). */
 export function signState(
   secret: string,
@@ -51,14 +60,7 @@ export function signState(
 ): string {
   const { sign, encrypt } = keys(secret)
   const nonce = randomBytes(12).toString('base64url')
-  let sealed: string | undefined
-  if (input.verifier !== undefined) {
-    const iv = randomBytes(12)
-    const cipher = createCipheriv('aes-256-gcm', encrypt, iv)
-    cipher.setAAD(Buffer.from(nonce))
-    const text = Buffer.concat([cipher.update(input.verifier, 'utf8'), cipher.final()])
-    sealed = Buffer.concat([iv, cipher.getAuthTag(), text]).toString('base64url')
-  }
+  const sealed = input.verifier === undefined ? undefined : seal(encrypt, input.verifier, nonce)
   const body = Buffer.from(
     JSON.stringify({
       v: 1,
@@ -76,16 +78,19 @@ export function signState(
   return `${body}.${signature}`
 }
 
-/** Checks the signature and the expiry of a `state`. Throws `BiscuitError('INVALID_INPUT')`. */
-export function verifyState(secret: string, state: string | undefined, now: Date): StatePayload {
-  const { sign, encrypt } = keys(secret)
+/** The body of a state with a good signature. */
+function signedBody(sign: Buffer, state: string | undefined): string {
   if (!isString(state)) invalid()
   const [body, signature, extra] = state.split('.')
   if (!body || !signature || extra !== undefined) invalid()
   const expected = createHmac('sha256', sign).update(body).digest()
   const given = Buffer.from(signature, 'base64url')
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) invalid()
+  return body
+}
 
+/** The fields of a body, before the check of each field. */
+function fieldsOf(body: string): Record<string, unknown> {
   let raw: unknown
   try {
     raw = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'))
@@ -93,37 +98,55 @@ export function verifyState(secret: string, state: string | undefined, now: Date
     invalid()
   }
   if (!isPlainObject(raw) || raw.v !== 1) invalid()
-  const { t, u, c, a, p, n, e, s } = raw
-  if (s !== undefined && !isPlainObject(s)) invalid()
-  if (!isString(t) || !isString(c) || !isNumber(a) || !isString(n) || !isNumber(e)) invalid()
-  if (u !== undefined && !isString(u)) invalid()
-  if (e * 1000 <= now.getTime()) invalid()
+  return raw
+}
 
-  let verifier: string | undefined
-  if (p !== undefined) {
-    if (!isString(p)) invalid()
-    try {
-      const sealed = Buffer.from(p, 'base64url')
-      const decipher = createDecipheriv('aes-256-gcm', encrypt, sealed.subarray(0, 12))
-      decipher.setAAD(Buffer.from(n))
-      decipher.setAuthTag(sealed.subarray(12, 28))
-      verifier = Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]).toString(
-        'utf8',
-      )
-    } catch {
-      invalid()
-    }
+/** The PKCE verifier of the state, when it has one. */
+function verifierOf(encrypt: Buffer, sealedText: unknown, nonce: string): string | undefined {
+  if (sealedText === undefined) return undefined
+  if (!isString(sealedText)) invalid()
+  try {
+    const sealed = Buffer.from(sealedText, 'base64url')
+    const decipher = createDecipheriv('aes-256-gcm', encrypt, sealed.subarray(0, 12))
+    decipher.setAAD(Buffer.from(nonce))
+    decipher.setAuthTag(sealed.subarray(12, 28))
+    return Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]).toString('utf8')
+  } catch {
+    invalid()
   }
-  return {
-    tenant: t,
-    ...(u === undefined ? {} : { userId: u }),
-    connector: c,
-    authIndex: a,
-    ...(verifier === undefined ? {} : { verifier }),
-    ...(s === undefined ? {} : { settings: s }),
-    nonce: n,
-    expiresAt: e,
-  }
+}
+
+/** The fields that a state can leave out. */
+function optionalFields({
+  u,
+  s,
+}: Record<string, unknown>): Pick<StatePayload, 'userId' | 'settings'> {
+  if (s !== undefined && !isPlainObject(s)) invalid()
+  if (u !== undefined && !isString(u)) invalid()
+  return { ...(u === undefined ? {} : { userId: u }), ...(s === undefined ? {} : { settings: s }) }
+}
+
+/** The fields that each state has. */
+function neededFields({
+  t,
+  c,
+  a,
+  n,
+  e,
+}: Record<string, unknown>): Omit<StatePayload, 'userId' | 'settings' | 'verifier'> {
+  if (!isString(t) || !isString(c) || !isNumber(a) || !isString(n) || !isNumber(e)) invalid()
+  return { tenant: t, connector: c, authIndex: a, nonce: n, expiresAt: e }
+}
+
+/** Checks the signature and the expiry of a `state`. Throws `BiscuitError('INVALID_INPUT')`. */
+export function verifyState(secret: string, state: string | undefined, now: Date): StatePayload {
+  const { sign, encrypt } = keys(secret)
+  const raw = fieldsOf(signedBody(sign, state))
+  const optional = optionalFields(raw)
+  const needed = neededFields(raw)
+  if (needed.expiresAt * 1000 <= now.getTime()) invalid()
+  const verifier = verifierOf(encrypt, raw.p, needed.nonce)
+  return { ...needed, ...optional, ...(verifier === undefined ? {} : { verifier }) }
 }
 
 export function pkcePair(): { verifier: string; challenge: string } {

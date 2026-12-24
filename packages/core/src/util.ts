@@ -29,6 +29,32 @@ export function toRef(ref: RecordRef): RecordRef {
   return { connector: ref.connector, type: ref.type, id: ref.id }
 }
 
+/** The ids of one type, for one query of the store. */
+export interface RefGroup {
+  readonly connector: string
+  readonly type: string
+  readonly ids: readonly string[]
+}
+
+/** The refs by their connector and their type, each id one time, with 100 ids at most. */
+export function refGroups(refs: Iterable<RecordRef>): RefGroup[] {
+  const groups = new Map<string, { connector: string; type: string; ids: Set<string> }>()
+  for (const { connector, type, id } of refs) {
+    const key = JSON.stringify([connector, type])
+    const group = groups.get(key) ?? { connector, type, ids: new Set() }
+    group.ids.add(id)
+    groups.set(key, group)
+  }
+  const parts: RefGroup[] = []
+  for (const { connector, type, ids } of groups.values()) {
+    const all = [...ids]
+    for (let start = 0; start < all.length; start += 100) {
+      parts.push({ connector, type, ids: all.slice(start, start + 100) })
+    }
+  }
+  return parts
+}
+
 /** The secret strings of some credentials, longest first. */
 export function secretValues(credentials: Credentials | undefined): string[] {
   if (!credentials) return []
