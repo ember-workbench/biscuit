@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from functools import reduce
+from typing import get_args
 from urllib.parse import parse_qsl
 
 import pytest
 
-from biscuit_django import NOT_CALLED, OPERATIONS, BiscuitClient
+from biscuit_django import NOT_CALLED, OPERATIONS, BiscuitClient, types
 
 from . import openapi
 from .conftest import StubServer, fixture
@@ -145,3 +146,9 @@ def test_the_ruby_gem_has_the_same_fixtures() -> None:
     if not openapi.RUBY_FIXTURES.exists():
         pytest.skip("The Ruby gem is not in this checkout.")
     assert openapi.RUBY_FIXTURES.read_bytes() == openapi.FIXTURES.read_bytes()
+
+
+def test_the_shared_types_are_the_ones_of_the_document() -> None:
+    record = openapi.document()["components"]["schemas"]["StoredRecord"]
+    shared = record["properties"]["shared"]["properties"]["type"]["enum"]
+    assert sorted(get_args(types.SharedType)) == sorted(shared)
