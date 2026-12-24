@@ -118,6 +118,15 @@ describe('biscuit-codegen', () => {
     expect(existsSync(join(dir, 'from-ts/index.ts'))).toBe(true)
   })
 
+  it('fails when --config has no value, and does not run the default config', async () => {
+    for (const argv of [['--config'], ['-c'], ['--check', '--config=']]) {
+      errors = []
+      expect(await run(...argv)).toBe(2)
+      expect(errors[0]).toContain('--config needs a file')
+    }
+    expect(existsSync(join(dir, 'generated'))).toBe(false)
+  })
+
   it('fails with a clear message for a bad argument, a missing config and a bad config', async () => {
     expect(await run('--nope')).toBe(2)
     expect(await run('--config', 'missing.json')).toBe(2)

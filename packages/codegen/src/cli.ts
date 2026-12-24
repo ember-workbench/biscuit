@@ -133,7 +133,7 @@ export async function runCli(argv: readonly string[], io: CliIo = {}): Promise<n
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index]!
     if (arg === '--check') check = true
-    else if (arg === '--config' || arg === '-c') configPath = argv[++index]
+    else if (arg === '--config' || arg === '-c') configPath = argv[++index] ?? ''
     else if (arg.startsWith('--config=')) configPath = arg.slice('--config='.length)
     else if (arg === '--help' || arg === '-h') {
       log(USAGE)
@@ -142,6 +142,10 @@ export async function runCli(argv: readonly string[], io: CliIo = {}): Promise<n
       error(`Unknown argument: ${arg}\n${USAGE}`)
       return 2
     }
+  }
+  if (configPath === '') {
+    error(`--config needs a file.\n${USAGE}`)
+    return 2
   }
   const found = configPath
     ? resolve(cwd, configPath)
