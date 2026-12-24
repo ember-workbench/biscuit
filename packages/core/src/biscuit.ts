@@ -5,7 +5,7 @@ import { BiscuitError } from './errors.js'
 import { createHttpClient } from './http.js'
 import { linkRecords } from './links.js'
 import { pkcePair, signState, verifyState } from './state.js'
-import { errorMessage, redact, refKey, sameRef, secretValues, toRef } from './util.js'
+import { errorMessage, isoTime, redact, refKey, sameRef, secretValues, toRef } from './util.js'
 import { validateInput } from './validate.js'
 import type {
   Action,
@@ -198,13 +198,13 @@ function tokenCredentials(
   previous?: Credentials,
 ): Credentials {
   const custom = spec.credentials?.(token)
+  const life = Number(token.expires_in)
+  const expiresAt = life > 0 ? isoTime(now.getTime() + life * 1000) : undefined
   const base: Credentials = custom ?? {
     ...(isString(token.access_token) ? { accessToken: token.access_token } : {}),
     ...(isString(token.refresh_token) ? { refreshToken: token.refresh_token } : {}),
     ...(isString(token.token_type) ? { tokenType: token.token_type } : {}),
-    ...(Number.isFinite(Number(token.expires_in)) && Number(token.expires_in) > 0
-      ? { expiresAt: new Date(now.getTime() + Number(token.expires_in) * 1000).toISOString() }
-      : {}),
+    ...(expiresAt === undefined ? {} : { expiresAt }),
   }
   if (!base.accessToken) {
     throw new BiscuitError('UPSTREAM', 'The token response has no access token.')

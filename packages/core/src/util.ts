@@ -46,6 +46,12 @@ export function redact(text: string, secrets: readonly string[], max = 500): str
   return out.length > max ? `${out.slice(0, max)}…` : out
 }
 
+/** The ISO text of a time. `undefined` for a time that no date can hold. */
+export function isoTime(ms: number): string | undefined {
+  const date = new Date(ms)
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString()
+}
+
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }

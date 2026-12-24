@@ -7,7 +7,7 @@ import {
   isString,
 } from '@sindresorhus/is'
 import { BiscuitError } from './errors.js'
-import { redact, secretValues } from './util.js'
+import { isoTime, redact, secretValues } from './util.js'
 import type {
   Authorize,
   Connection,
@@ -243,12 +243,8 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
       }
       if (limited && !rateLimit) {
         const wait = askedWait ?? retryAfter
-        rateLimit = {
-          remaining: 0,
-          ...(wait === undefined
-            ? {}
-            : { resetAt: new Date(now().getTime() + wait).toISOString() }),
-        }
+        const resetAt = wait === undefined ? undefined : isoTime(now().getTime() + wait)
+        rateLimit = { remaining: 0, ...(resetAt === undefined ? {} : { resetAt }) }
       }
       if (rateLimit) options.onRateLimit?.(rateLimit)
 
