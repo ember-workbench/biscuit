@@ -79,25 +79,27 @@ describe('threadToRecord', () => {
     ]
     const people = { author: one('user', 'u1'), resolvedBy: one('user', 'u2') }
     const title = `Comment on “${'word '.repeat(20).slice(0, 79)}…”`
-    expect(threadToRecord(item('comment-thread', attributes, people), comments, APP)).toStrictEqual({
-      connector: 'lumberyard',
-      type: 'thread',
-      id: '1',
-      data: { id: '1', ...attributes, author: 'u1', resolvedBy: 'u2', comments: ['1'] },
-      title,
-      text: `${attributes.anchor.exact}\nPage docs/a b\nState resolved`,
-      scope: 'docs/a b',
-      url: 'https://kb.test/acme/p/docs/a%20b?thread=1',
-      updatedAt: '2026-01-04T00:00:00.000Z',
-      shared: {
+    expect(threadToRecord(item('comment-thread', attributes, people), comments, APP)).toStrictEqual(
+      {
+        connector: 'lumberyard',
         type: 'thread',
+        id: '1',
+        data: { id: '1', ...attributes, author: 'u1', resolvedBy: 'u2', comments: ['1'] },
         title,
-        container: 'docs/a b',
-        author: ref('user', 'u1'),
-        startedAt: '2026-01-01T00:00:00.000Z',
-        resolved: true,
+        text: `${attributes.anchor.exact}\nPage docs/a b\nState resolved`,
+        scope: 'docs/a b',
+        url: 'https://kb.test/acme/p/docs/a%20b?thread=1',
+        updatedAt: '2026-01-04T00:00:00.000Z',
+        shared: {
+          type: 'thread',
+          title,
+          container: 'docs/a b',
+          author: ref('user', 'u1'),
+          startedAt: '2026-01-01T00:00:00.000Z',
+          resolved: true,
+        },
       },
-    })
+    )
   })
 
   it('leaves out what an empty thread does not have', () => {
