@@ -204,6 +204,35 @@ export const BiscuitRepo: TOC<{
   </div>
 </template>
 
+// The indentation of the next templates gives the same white space in the page as when they
+// were in the template of `BiscuitEvent`.
+
+/** The time of an event, its status, and if it repeats. */
+const EventMeta: TOC<{ Args: { event: CalendarEvent } }> = <template>
+  <p class="biscuit-record__meta">
+      <time datetime={{@event.start}} data-biscuit-start>{{formatEventTime @event.start @event.timeZone}}</time>
+      to
+      <time datetime={{@event.end}} data-biscuit-end>{{formatEventTime @event.end @event.timeZone}}</time>
+      {{#if @event.allDay}}
+        <span class="biscuit-kind" data-biscuit-all-day>All day</span>
+      {{/if}}
+      <span class="biscuit-status" data-biscuit-event-status>{{eventStatus @event}}</span>
+      <span class="biscuit-kind" data-biscuit-transparency>{{if (isFree @event) "Free" "Busy"}}</span>
+      {{#if @event.recurrence}}
+        <span class="biscuit-kind" data-biscuit-repeats>Repeats</span>
+      {{/if}}
+    </p>
+</template>
+
+/** Who comes, with the answer of each one. */
+const Attendees: TOC<{ Args: { attendees: readonly EventAttendee[] } }> = <template>
+  <ul class="biscuit-event__attendees" aria-label="Attendees">
+        {{#each @attendees as |attendee|}}
+          <li class="biscuit-kind" data-biscuit-attendee>{{partyName attendee}} ({{attendeeNote attendee}})</li>
+        {{/each}}
+      </ul>
+</template>
+
 export const BiscuitEvent: TOC<{
   Element: HTMLElement
   Args: { event: CalendarEvent; url?: string }
@@ -217,19 +246,7 @@ export const BiscuitEvent: TOC<{
     <BiscuitExternalLink @url={{@url}} class="biscuit-record__title" data-biscuit-title>
       {{#if @event.title}}{{@event.title}}{{else}}Event{{/if}}
     </BiscuitExternalLink>
-    <p class="biscuit-record__meta">
-      <time datetime={{@event.start}} data-biscuit-start>{{formatEventTime @event.start @event.timeZone}}</time>
-      to
-      <time datetime={{@event.end}} data-biscuit-end>{{formatEventTime @event.end @event.timeZone}}</time>
-      {{#if @event.allDay}}
-        <span class="biscuit-kind" data-biscuit-all-day>All day</span>
-      {{/if}}
-      <span class="biscuit-status" data-biscuit-event-status>{{eventStatus @event}}</span>
-      <span class="biscuit-kind" data-biscuit-transparency>{{if (isFree @event) "Free" "Busy"}}</span>
-      {{#if @event.recurrence}}
-        <span class="biscuit-kind" data-biscuit-repeats>Repeats</span>
-      {{/if}}
-    </p>
+    <EventMeta @event={{@event}} />
     {{#if @event.location}}
       <p class="biscuit-record__meta" data-biscuit-location>{{@event.location}}</p>
     {{/if}}
@@ -240,11 +257,7 @@ export const BiscuitEvent: TOC<{
       <p class="biscuit-record__meta" data-biscuit-organizer>Organizer: {{partyName @event.organizer}}</p>
     {{/if}}
     {{#if @event.attendees.length}}
-      <ul class="biscuit-event__attendees" aria-label="Attendees">
-        {{#each @event.attendees as |attendee|}}
-          <li class="biscuit-kind" data-biscuit-attendee>{{partyName attendee}} ({{attendeeNote attendee}})</li>
-        {{/each}}
-      </ul>
+      <Attendees @attendees={{@event.attendees}} />
     {{/if}}
     {{#if @event.description}}
       <p class="biscuit-value biscuit-event__body" data-biscuit-body>{{@event.description}}</p>

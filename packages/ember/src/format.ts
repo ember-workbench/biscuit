@@ -105,27 +105,31 @@ export interface SyncRow {
   readonly waitUntil?: string
 }
 
-export function syncRow(state: Omit<SyncState, 'cursor'>, now: number): SyncRow {
-  const issue = parseSyncIssue(state.error)
-  let issueText = ''
-  if (issue.kind === 'failed') {
-    const count = issue.failures === 1 ? 'Failed 1 time' : `Failed ${issue.failures} times in a row`
-    issueText = issue.message === '' ? `${count}.` : `${count}. Last error: ${issue.message}`
-  } else if (issue.kind === 'rate-limited') {
+/** The issue as a sentence. Empty when there is none. */
+function issueTextOf(issue: SyncIssue, now: number): string {
+  if (issue.kind === 'none') return ''
+  if (issue.kind === 'rate-limited') {
     const wait = waitText(issue.until, now)
-    issueText = wait
+    return wait
       ? `Waits for the rate limit of the service: ${wait}.`
       : 'Waited for the rate limit of the service. The next run starts soon.'
   }
+  const count = issue.failures === 1 ? 'Failed 1 time' : `Failed ${issue.failures} times in a row`
+  return issue.message === '' ? `${count}.` : `${count}. Last error: ${issue.message}`
+}
+
+export function syncRow(state: Omit<SyncState, 'cursor'>, now: number): SyncRow {
+  const { resource, phase, records, lastRunAt, nextRunAt } = state
+  const issue = parseSyncIssue(state.error)
   return {
-    resource: state.resource,
-    phase: state.phase,
-    phaseLabel: state.phase === 'backfill' ? 'Backfill' : 'Polling',
-    records: state.records,
-    ...(state.lastRunAt === undefined ? {} : { lastRunAt: state.lastRunAt }),
-    ...(state.nextRunAt === undefined ? {} : { nextRunAt: state.nextRunAt }),
+    resource,
+    phase,
+    phaseLabel: phase === 'backfill' ? 'Backfill' : 'Polling',
+    records,
+    ...(lastRunAt === undefined ? {} : { lastRunAt }),
+    ...(nextRunAt === undefined ? {} : { nextRunAt }),
     issue,
-    issueText,
+    issueText: issueTextOf(issue, now),
     ...(issue.kind === 'rate-limited' ? { waitUntil: issue.until } : {}),
   }
 }
@@ -156,24 +160,19 @@ export function backfillSummary(
   const counts = `${resourcesDone} of ${resourcesTotal} started ${
     resourcesTotal === 1 ? 'resource' : 'resources'
   } finished. ${records.toLocaleString('en')} ${records === 1 ? 'record' : 'records'} read.`
-  if (total !== undefined && Number.isFinite(total) && total > 0) {
-    // 100 only when each backfill is complete: an estimate can be too low.
-    const percent = active ? Math.min(99, Math.floor((records / total) * 100)) : 100
+  const summary = { active, resourcesDone, resourcesTotal, records }
+  if (total === undefined || !Number.isFinite(total) || total <= 0) {
     return {
-      active,
-      resourcesDone,
-      resourcesTotal,
-      records,
-      percent,
-      text: `${counts} ${percent}% of about ${total.toLocaleString('en')}.`,
+      ...summary,
+      text: `${counts} Progress is not known: the service gives no total.`,
     }
   }
+  // 100 only when each backfill is complete: an estimate can be too low.
+  const percent = active ? Math.min(99, Math.floor((records / total) * 100)) : 100
   return {
-    active,
-    resourcesDone,
-    resourcesTotal,
-    records,
-    text: `${counts} Progress is not known: the service gives no total.`,
+    ...summary,
+    percent,
+    text: `${counts} ${percent}% of about ${total.toLocaleString('en')}.`,
   }
 }
 
@@ -293,28 +292,33 @@ export type ConnectReturn =
  * The message of an error comes from a fixed list. Text of the URL is never shown.
  */
 export function connectReturn(url: string | URL | undefined): ConnectReturn {
-  if (url === undefined || url === '') return { kind: 'none' }
-  let params: URLSearchParams
-  try {
-    params = new URL(String(url), 'http://localhost').searchParams
-  } catch {
-    return { kind: 'none' }
-  }
-  const connector = params.get('connector')
-  if (connector === null || connector === '') return { kind: 'none' }
+  const params = paramsOf(url)
+  const connector = params?.get('connector')
+  if (!params || !connector) return { kind: 'none' }
   const code = params.get('error')
-  if (code !== null) {
-    const known = Object.hasOwn(RETURN_ERRORS, code)
-    return {
-      kind: 'error',
-      connector,
-      code: known ? code : 'unknown',
-      message: (known ? RETURN_ERRORS[code] : undefined) ?? 'The connection did not complete.',
-    }
-  }
+  if (code !== null) return returnError(connector, code)
   const connectionId = params.get('connection')
-  if (connectionId === null || connectionId === '') return { kind: 'none' }
-  return { kind: 'connected', connector, connectionId }
+  return connectionId ? { kind: 'connected', connector, connectionId } : { kind: 'none' }
+}
+
+/** The query of a URL. `undefined` for no URL, and for a text that is not one. */
+function paramsOf(url: string | URL | undefined): URLSearchParams | undefined {
+  if (url === undefined || url === '') return undefined
+  try {
+    return new URL(String(url), 'http://localhost').searchParams
+  } catch {
+    return undefined
+  }
+}
+
+function returnError(connector: string, text: string): ConnectReturn {
+  const known = Object.hasOwn(RETURN_ERRORS, text)
+  return {
+    kind: 'error',
+    connector,
+    code: known ? text : 'unknown',
+    message: (known ? RETURN_ERRORS[text] : undefined) ?? 'The connection did not complete.',
+  }
 }
 
 /** A short text of an error for a person. */

@@ -162,24 +162,23 @@ export class Remote<I, V> {
   async extend(
     run: (client: BiscuitClient, input: I, value: V) => Promise<(latest: V) => V>,
   ): Promise<void> {
-    const current = this.sync()
+    const { input, key } = this.sync()
     const { settled } = this
-    if (this.extending || current.input === undefined || settled.value === undefined) return
-    if (settled.key !== current.key) return
-    const { input } = current
+    if (this.extending || input === undefined || settled.value === undefined) return
+    if (settled.key !== key) return
     const before = settled.value
     const signal = this.controller?.signal ?? new AbortController().signal
+    /** Writes the answer, when the request that gave the value is still the newest one. */
+    const settle = (change: (latest: Settled<V>) => Partial<Settled<V>>): void => {
+      if (this.settled.key !== key || this.destroyed) return
+      this.settled = { ...this.settled, ...change(this.settled) }
+    }
     this.extending = true
     try {
       const change = await waitForPromise(run(this.service.clientFor(signal), input, before))
-      if (this.settled.key === settled.key && !this.destroyed) {
-        const value = change(this.settled.value ?? before)
-        this.settled = { ...this.settled, value, error: undefined }
-      }
+      settle(({ value }) => ({ value: change(value ?? before), error: undefined }))
     } catch (error) {
-      if (this.settled.key === settled.key && !this.destroyed) {
-        this.settled = { ...this.settled, error: toError(error) }
-      }
+      settle(() => ({ error: toError(error) }))
     } finally {
       this.extending = false
     }
