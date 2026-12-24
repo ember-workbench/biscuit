@@ -38,3 +38,19 @@ describe('a time that no date can hold', () => {
     expect(first?.query.has('since')).toBe(false)
   })
 })
+
+it('keeps a pasted token out of the error when it is not a header value', async () => {
+  const spec = connector.auth[AUTH_INDEX.token] as TokenSpec
+  const context: AuthContext = {
+    secret: async () => '',
+    // The real `fetch` stops at the header, before any request.
+    fetch,
+    redirectUri: '',
+    settings: {},
+  }
+  const error: unknown = await Promise.resolve(
+    spec.identify(context, { accessToken: 'ghp_fake\ntoken' }),
+  ).catch((caught: unknown) => caught)
+  expect(isBiscuitError(error, 'UPSTREAM')).toBe(true)
+  expect(inspect(error, { depth: 10 })).not.toContain('ghp_fake')
+})

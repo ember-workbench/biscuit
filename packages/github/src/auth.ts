@@ -54,8 +54,9 @@ async function call(
       },
       ...(options.json === undefined ? {} : { body: JSON.stringify(options.json) }),
     })
-  } catch (cause) {
-    throw new BiscuitError('UPSTREAM', 'GitHub did not answer.', { cause })
+  } catch {
+    // No `cause`: `fetch` puts a header value that it refuses, so the token, in its message.
+    throw new BiscuitError('UPSTREAM', 'GitHub did not answer.')
   }
   const path = new URL(url).pathname
   if (!response.ok) {
