@@ -1,7 +1,7 @@
 // `nativeSchema` on the native types of Linear, in a real store.
 import type { Json, JsonSchema } from '@biscuit-ts/core'
 import { linear } from '@biscuit-ts/linear'
-import { Shape, ShapeArray } from '@millwork-ts/core'
+import { Shape, ShapeArray, definitionOf, shapeNamed } from '@millwork-ts/core'
 import { describe, expect, test } from 'vitest'
 
 import {
@@ -325,5 +325,161 @@ describe('nativeSchema', () => {
         h: { type: 'array' },
       },
     })
+  })
+})
+
+describe('nativeSchema: each form of a JSON Schema', () => {
+  const read = (schema: JsonSchema | undefined, options?: Parameters<typeof nativeSchema>[2]) =>
+    fieldsOf(nativeSchema('forms', { name: 'case', schema }, options)).filter(
+      item =>
+        !['url', 'title', 'updatedAt', 'id', '$type', '$key', 'constructor'].includes(item.name),
+    )
+  /** The kind of the field `f`: its codec, the fields of its shape, or `plain`. */
+  const formOf = (f: unknown, root: JsonSchema = {}): unknown => {
+    const [found] = read({ ...root, type: 'object', properties: { f } } as JsonSchema)
+    const text = JSON.stringify(found)
+    if (text === '{"kind":"field","name":"f"}') return 'plain'
+    return found?.type === 'biscuit:datetime' ? 'time' : 'shape'
+  }
+  const time = { type: 'string', format: 'date-time' }
+  const object = { type: 'object', properties: { a: time } }
+
+  test('finds the scalars, the times and the shapes', () => {
+    const forms: [unknown, string, JsonSchema?][] = [
+      [{ type: 'string' }, 'plain'],
+      [{ type: 'string', format: 'email' }, 'plain'],
+      [time, 'time'],
+      [{ ...time, type: ['string', 'null'] }, 'time'],
+      [{ ...time, type: ['string', 'number'] }, 'plain'],
+      [{ ...time, type: [1] }, 'plain'],
+      [{ type: 'number', format: 'date-time' }, 'plain'],
+      [object, 'shape'],
+      [{ properties: { a: {} } }, 'shape'],
+      [{ type: 'object' }, 'plain'],
+      [{ type: 'object', properties: {} }, 'plain'],
+      [{ type: 'object', properties: { changes: {} } }, 'plain'],
+      [{ type: 'array', items: object }, 'shape'],
+      [{ type: 'array', items: { type: 'string' } }, 'plain'],
+      [{ type: 'array', items: { type: 'object' } }, 'plain'],
+      [{ type: 'array' }, 'plain'],
+      [{ anyOf: [time, { type: 'null' }] }, 'time'],
+      [{ oneOf: [object, { type: 'null' }] }, 'shape'],
+      [{ anyOf: [time, object] }, 'plain'],
+      [{ anyOf: 'x', ...time }, 'time'],
+      ['x', 'plain'],
+      [{ $ref: '#/$defs/a~1b~0c' }, 'time', { $defs: { 'a/b~c': time } }],
+      [{ $ref: '#/$defs/one' }, 'time', { $defs: { one: { $ref: '#/$defs/two' }, two: time } }],
+      [{ $ref: '#/$defs/loop' }, 'plain', { $defs: { loop: { $ref: '#/$defs/loop' } } }],
+      [{ $ref: '#/$defs/none/a' }, 'plain'],
+      [{ $ref: 'https://x.test/a', ...time }, 'plain'],
+      [{ $ref: 1, ...time }, 'time'],
+    ]
+    for (const [form, expected, root] of forms) {
+      expect(formOf(form, root), JSON.stringify(form)).toBe(expected)
+    }
+  })
+
+  test('reads shapes in shapes, with the key `id` for a list that has it', () => {
+    const row = { type: 'object', properties: { id: { type: 'string' }, at: time } }
+    const nested = {
+      type: 'object',
+      properties: {
+        at: time,
+        one: object,
+        rows: { type: 'array', items: row },
+        plain: { type: 'array', items: object },
+        text: { type: 'string' },
+      },
+    }
+    const record = nativeSchema('forms', {
+      name: 'nested',
+      schema: {
+        type: 'object',
+        properties: { nested, rows: { type: 'array', items: row } },
+      } as JsonSchema,
+    })
+    const shapeOf = (name: string) =>
+      Object.fromEntries(
+        definitionOf(shapeNamed(name) as typeof Shape).fields.map(({ name: key, ...rest }) => [
+          key,
+          JSON.parse(JSON.stringify(rest)),
+        ]),
+      )
+    expect(shapeOf('biscuit-forms-nested.nested')).toMatchInlineSnapshot(`
+      {
+        "at": {
+          "codec": {
+            "name": "biscuit:datetime",
+          },
+          "optional": true,
+        },
+        "one": {
+          "optional": true,
+        },
+        "plain": {
+          "array": true,
+          "optional": true,
+        },
+        "rows": {
+          "array": true,
+          "key": "id",
+          "optional": true,
+        },
+        "text": {
+          "optional": true,
+        },
+      }
+    `)
+    expect(shapeOf('biscuit-forms-nested.nested.rows[]')).toMatchInlineSnapshot(`
+      {
+        "at": {
+          "codec": {
+            "name": "biscuit:datetime",
+          },
+          "optional": true,
+        },
+        "id": {
+          "optional": true,
+        },
+      }
+    `)
+    expect(field(record, 'nested')).toMatchObject({
+      options: { shape: 'biscuit-forms-nested.nested' },
+    })
+    expect(field(record, 'rows')).toMatchObject({
+      options: { array: true, key: 'id', shape: 'biscuit-forms-nested.rows[]' },
+    })
+  })
+
+  test('gives the same class for the same fields, and a new name for other fields', () => {
+    const one = (codec: string | undefined, f: unknown) =>
+      JSON.stringify(
+        read({ type: 'object', properties: { f } } as JsonSchema, codec ? { datetime: codec } : {}),
+      )
+    const other = { type: 'object', properties: { b: {} } }
+    expect(one(undefined, object)).toBe(one(undefined, object))
+    expect(one(undefined, object)).not.toBe(one(undefined, other))
+    expect(one('biscuit:datetime', object)).toBe(one(undefined, object))
+  })
+
+  test('puts data that is no object in the field `value`', () => {
+    expect(read({ type: 'string' }).map(item => item.name)).toEqual(['value'])
+    expect(read(undefined, { sample: ['a'] }).map(item => item.name)).toEqual(['value'])
+    for (const schema of [undefined, {}, { type: 'object' }, { anyOf: [{}, {}] }]) {
+      expect(read(schema), JSON.stringify(schema)).toEqual([])
+    }
+    // The three fields of the record win over native fields with the same name.
+    expect(read({ properties: { url: object, title: {}, updatedAt: {}, f: {} } })).toHaveLength(1)
+  })
+
+  test('nativeSchemas gives the codec and the samples to each type', () => {
+    const types = [{ name: 'a' }, { name: 'b' }]
+    const [a, b] = nativeSchemas(
+      { id: 'forms', types },
+      { datetime: 'my:date', samples: { a: { x: 1 } } },
+    )
+    expect(field(a!, 'updatedAt')?.type).toBe('my:date')
+    expect(field(a!, 'x')).toEqual({ kind: 'field', name: 'x' })
+    expect(field(b!, 'x')).toBeUndefined()
   })
 })
