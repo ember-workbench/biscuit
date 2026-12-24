@@ -136,16 +136,25 @@ function requireTime(value: string, what: string): string {
   return parsed
 }
 
-/** JSON for a `jsonb` parameter. Postgres has no NUL character in text, so it goes. */
+/**
+ * Text that Postgres can hold: no NUL character, and no half of a surrogate pair. A service that
+ * cuts a text at a fixed length can cut an emoji in two.
+ */
+const clean = (value: string): string =>
+  value.replaceAll('\u0000', '').replace(/\p{Surrogate}/gu, '\ufffd')
+
+/** JSON for a `jsonb` parameter, with clean texts and clean keys. */
 const json = (value: unknown): string | null => {
-  const text = JSON.stringify(value, (_key, item: unknown) =>
-    isString(item) ? item.replaceAll('\u0000', '') : item,
-  )
+  const text = JSON.stringify(value, (_key, item: unknown) => {
+    if (isString(item)) return clean(item)
+    if (!isPlainObject(item) || Object.keys(item).every(key => clean(key) === key)) return item
+    return Object.fromEntries(Object.entries(item).map(([key, inner]) => [clean(key), inner]))
+  })
   return text === undefined ? null : text
 }
 
 const text = (value: string | undefined): string | null =>
-  value === undefined ? null : value.replaceAll('\u0000', '')
+  value === undefined ? null : clean(value)
 
 const pgCode = (error: unknown): unknown =>
   error instanceof Error ? (error as { code?: unknown }).code : undefined
@@ -915,7 +924,7 @@ where l.tenant = $1 and (
       if (search === undefined) {
         from = `select r.* from ${s}.records r where ${conditions.join(' and ')}`
       } else {
-        const tsq = `websearch_to_tsquery('${language}', ${p(search)})`
+        const tsq = `websearch_to_tsquery('${language}', ${p(text(search))})`
         let queryVector: string | undefined
         const vs = await vectorOf()
         if (vs !== undefined) {
