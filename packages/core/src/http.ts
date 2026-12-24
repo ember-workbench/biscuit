@@ -216,7 +216,14 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
       // The body is read one time. `classify` needs it before the status decides anything.
       let parsed: { data: unknown } | undefined
       const read = async (): Promise<unknown> => {
-        parsed ??= { data: await parseBody(response, method).catch(() => undefined) }
+        parsed ??= {
+          data: await parseBody(response, method).catch((error: unknown) => {
+            if (input.signal?.aborted) throw error
+            if (status < 200 || status >= 300) return undefined
+            // Half of an answer is no answer: it must not look like an empty one.
+            throw new BiscuitError('UPSTREAM', `${label} failed: the response ended early.`)
+          }),
+        }
         return parsed.data
       }
       let verdict: ResponseClass | undefined
@@ -249,7 +256,7 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
       if (rateLimit) options.onRateLimit?.(rateLimit)
 
       if (!verdict && status >= 200 && status < 300) {
-        const data = (parsed ? parsed.data : await parseBody(response, method)) as T
+        const data = (await read()) as T
         return { status, headers: response.headers, data }
       }
 

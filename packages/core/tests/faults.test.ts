@@ -60,3 +60,32 @@ describe('a wait that no date can hold', () => {
     })
   })
 })
+
+describe('an answer that breaks', () => {
+  it('is an error of the service, also with a classify function', async () => {
+    const classify = () => undefined
+    for (const extra of [{}, { connector: { ...acme(), classify } }]) {
+      const error = await errorOf(client(() => broken(), extra).request({ url: '/x' }))
+      expect(error.code).toBe('UPSTREAM')
+      expect(error.message).toMatch(/^GET https:\/\/\S+\/x failed: the response ended early\.$/)
+    }
+  })
+
+  it('still gives the status of a failed request', async () => {
+    const http = client(() => broken(404))
+    expect(await errorOf(http.request({ url: '/x' }))).toMatchObject({
+      code: 'UPSTREAM',
+      status: 404,
+    })
+  })
+
+  it('passes an abort on', async () => {
+    const stop = new AbortController()
+    const http = client(() => {
+      stop.abort(new Error('stopped by the caller'))
+      return broken()
+    })
+    const error = await errorOf(http.request({ url: '/x', signal: stop.signal }))
+    expect(error.code).toBeUndefined()
+  })
+})
