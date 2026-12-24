@@ -90,6 +90,10 @@ export function writeFiles(out: string, files: ReadonlyMap<string, string>): str
 
 const CONFIG_NAMES = ['ts', 'mts', 'mjs', 'js', 'json'].map(ext => `biscuit.codegen.${ext}`)
 
+function isConfig(config: Partial<CodegenConfig> | undefined): boolean {
+  return is.string(config?.connector) && is.string(config.source?.path) && is.string(config.out)
+}
+
 async function loadConfig(path: string): Promise<CodegenConfig[]> {
   let value: unknown
   if (extname(path) === '.json') value = JSON.parse(readFileSync(path, 'utf8'))
@@ -99,12 +103,7 @@ async function loadConfig(path: string): Promise<CodegenConfig[]> {
   }
   const list = is.array(value) ? value : [value]
   for (const item of list) {
-    const config = item as Partial<CodegenConfig> | undefined
-    if (
-      !is.string(config?.connector) ||
-      !is.string(config.source?.path) ||
-      !is.string(config.out)
-    ) {
+    if (!isConfig(item as Partial<CodegenConfig> | undefined)) {
       throw new Error(`${path}: each config needs "connector", "source.path" and "out".`)
     }
   }
@@ -123,65 +122,103 @@ Reads biscuit.codegen.{ts,mjs,json} and writes the generated actions of each con
   --config <file>  The config file. Default: biscuit.codegen.* in the current folder.
   --check          Write nothing. Fail when the files on disk are stale.`
 
-/** Runs the CLI. Returns the exit code. */
-export async function runCli(argv: readonly string[], io: CliIo = {}): Promise<number> {
-  const cwd = io.cwd ?? process.cwd()
-  const log = io.log ?? (line => console.log(line))
-  const error = io.error ?? (line => console.error(line))
+interface Args {
+  readonly check: boolean
+  readonly config: string | undefined
+}
+
+/** Reads the arguments. Returns a text for `--help` or for the error when there is nothing to run. */
+function readArgs(argv: readonly string[]): Args | { readonly help: string } | { bad: string } {
   let check = false
-  let configPath: string | undefined
+  let config: string | undefined
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index]!
     if (arg === '--check') check = true
-    else if (arg === '--config' || arg === '-c') configPath = argv[++index] ?? ''
-    else if (arg.startsWith('--config=')) configPath = arg.slice('--config='.length)
-    else if (arg === '--help' || arg === '-h') {
-      log(USAGE)
-      return 0
-    } else {
-      error(`Unknown argument: ${arg}\n${USAGE}`)
-      return 2
-    }
+    else if (CONFIG_FLAGS.has(arg)) config = argv[++index] ?? ''
+    else if (arg.startsWith('--config=')) config = arg.slice('--config='.length)
+    else if (HELP_FLAGS.has(arg)) return { help: USAGE }
+    else return { bad: `Unknown argument: ${arg}\n${USAGE}` }
   }
-  if (configPath === '') {
-    error(`--config needs a file.\n${USAGE}`)
-    return 2
+  return config === '' ? { bad: `--config needs a file.\n${USAGE}` } : { check, config }
+}
+
+const CONFIG_FLAGS = new Set(['--config', '-c'])
+const HELP_FLAGS = new Set(['--help', '-h'])
+
+/** The path of the config file that the caller names, or of the default one in `cwd`. */
+function findConfig(cwd: string, name: string | undefined): { path: string } | { bad: string } {
+  if (name === undefined) {
+    const path = CONFIG_NAMES.map(file => join(cwd, file)).find(file => existsSync(file))
+    return path ? { path } : { bad: `No biscuit.codegen.* file in ${cwd}.` }
   }
-  const found = configPath
-    ? resolve(cwd, configPath)
-    : CONFIG_NAMES.map(name => join(cwd, name)).find(path => existsSync(path))
-  if (!found || !existsSync(found)) {
-    error(configPath ? `No config file at ${found}.` : `No biscuit.codegen.* file in ${cwd}.`)
+  const path = resolve(cwd, name)
+  return existsSync(path) ? { path } : { bad: `No config file at ${path}.` }
+}
+
+interface Run {
+  readonly check: boolean
+  readonly log: (line: string) => void
+  readonly error: (line: string) => void
+}
+
+/** Generates one connector: writes the files, or checks them. Returns the count of stale files. */
+function runConfig(config: CodegenConfig, base: string, { check, log, error }: Run): number {
+  const { operations, files, warnings } = generate(config, base)
+  const out = resolve(base, config.out)
+  for (const warning of warnings) error(`warning: ${config.connector}: ${warning}`)
+  const count = `${config.connector}: ${operations.length} operations`
+  if (!check) {
+    const changed = writeFiles(out, files)
+    log(`${count}, ${files.size} files, ${changed.length} changed (${config.out})`)
+    return 0
+  }
+  const names = staleFiles(out, files)
+  for (const name of names) error(`stale: ${join(config.out, name)}`)
+  if (names.length === 0) log(`${count}, current`)
+  return names.length
+}
+
+function withDefaults(io: CliIo): Required<CliIo> {
+  return {
+    cwd: io.cwd ?? process.cwd(),
+    log: io.log ?? (line => console.log(line)),
+    error: io.error ?? (line => console.error(line)),
+  }
+}
+
+function messageOf(caught: unknown): string {
+  return caught instanceof Error ? caught.message : String(caught)
+}
+
+/** Runs the CLI. Returns the exit code. */
+export async function runCli(argv: readonly string[], io: CliIo = {}): Promise<number> {
+  const { cwd, log, error } = withDefaults(io)
+  const args = readArgs(argv)
+  if ('help' in args) {
+    log(args.help)
+    return 0
+  }
+  const found = 'bad' in args ? args : findConfig(cwd, args.config)
+  if ('bad' in found) {
+    error(found.bad)
     return 2
   }
   try {
-    const configs = await loadConfig(found)
-    const base = resolve(found, '..')
-    let stale = 0
-    for (const config of configs) {
-      const { operations, files, warnings } = generate(config, base)
-      const out = resolve(base, config.out)
-      for (const warning of warnings) error(`warning: ${config.connector}: ${warning}`)
-      if (check) {
-        const names = staleFiles(out, files)
-        stale += names.length
-        for (const name of names) error(`stale: ${join(config.out, name)}`)
-        if (names.length === 0) log(`${config.connector}: ${operations.length} operations, current`)
-      } else {
-        const changed = writeFiles(out, files)
-        log(
-          `${config.connector}: ${operations.length} operations, ${files.size} files, ` +
-            `${changed.length} changed (${config.out})`,
-        )
-      }
-    }
-    if (stale > 0) {
-      error(`${stale} generated file(s) are stale. Run biscuit-codegen.`)
-      return 1
-    }
-    return 0
+    const { check } = args as Args
+    return await runConfigs(found.path, { check, log, error })
   } catch (caught) {
-    error(caught instanceof Error ? caught.message : String(caught))
+    error(messageOf(caught))
     return 1
   }
+}
+
+/** Runs each config of the file. Returns the exit code. */
+async function runConfigs(path: string, run: Run): Promise<number> {
+  const configs = await loadConfig(path)
+  const base = resolve(path, '..')
+  let stale = 0
+  for (const config of configs) stale += runConfig(config, base, run)
+  if (stale === 0) return 0
+  run.error(`${stale} generated file(s) are stale. Run biscuit-codegen.`)
+  return 1
 }

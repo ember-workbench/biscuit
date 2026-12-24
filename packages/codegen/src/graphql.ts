@@ -13,7 +13,10 @@ import {
   isRequiredArgument,
   isScalarType,
   isUnionType,
+  type GraphQLArgument,
   type GraphQLField,
+  type GraphQLInputField,
+  type GraphQLInputObjectType,
   type GraphQLInputType,
   type GraphQLNamedType,
   type GraphQLObjectType,
@@ -23,13 +26,14 @@ import {
 } from 'graphql'
 import { documentName, graphqlName } from './names.js'
 import {
-  defaultRisk,
+  chosenPagination,
+  chosenRisk,
   keep,
   Namer,
   type GraphqlSourceOperation,
   type ReadOptions,
 } from './options.js'
-import { humanize } from './util.js'
+import { defined, filledList, humanize } from './util.js'
 
 export interface GraphqlOptions extends ReadOptions<GraphqlSourceOperation> {
   /**
@@ -88,6 +92,89 @@ export function readGraphql(sdl: string, options: GraphqlOptions): GraphqlOperat
   return new GraphqlReader(buildSchema(sdl), options).read()
 }
 
+function descriptionOf(node: { readonly description?: string | null | undefined }): JsonSchema {
+  return node.description ? { description: node.description } : {}
+}
+
+/** Adds the description, the default value and `deprecated` of an argument or an input field. */
+function withTexts(schema: JsonSchema, node: GraphQLArgument | GraphQLInputField): JsonSchema {
+  const extra: Record<string, unknown> = { ...descriptionOf(node) }
+  if (node.defaultValue !== undefined) extra['default'] = node.defaultValue
+  if (node.deprecationReason != null) extra['deprecated'] = true
+  return Object.keys(extra).length > 0 ? { ...schema, ...extra } : schema
+}
+
+function inputObject(
+  type: GraphQLInputObjectType,
+  properties: Record<string, JsonSchema>,
+): JsonSchema {
+  const required = Object.values(type.getFields())
+    .filter(field => isNonNullType(field.type) && field.defaultValue === undefined)
+    .map(field => field.name)
+  return {
+    type: 'object',
+    ...descriptionOf(type),
+    properties,
+    ...defined({ required: filledList(required) }),
+    additionalProperties: false,
+    ...(type.isOneOf ? { minProperties: 1, maxProperties: 1 } : {}),
+  }
+}
+
+/** The document of one action. Its variables have the names of the arguments. */
+function documentText(
+  operationType: 'query' | 'mutation',
+  field: GraphQLField<unknown, unknown>,
+  selected: readonly string[],
+): string {
+  const variables = inBrackets(field.args.map(arg => `$${arg.name}: ${String(arg.type)}`))
+  const call = field.name + inBrackets(field.args.map(arg => `${arg.name}: $${arg.name}`))
+  const body = selected.length > 0 ? [`${call} {`, ...indent(selected), '}'] : [call]
+  const head = `${operationType} ${documentName(field.name)}${variables}`
+  return [`${head} {`, ...indent(body), '}'].join('\n')
+}
+
+function inBrackets(parts: readonly string[]): string {
+  return parts.length > 0 ? `(${parts.join(', ')})` : ''
+}
+
+/** Relay pages: the connection field has the arguments `after` and `first`. */
+function detectedPages(
+  field: GraphQLField<unknown, unknown>,
+  itemsPath: string,
+): Pagination | undefined {
+  const names = field.args.map(arg => arg.name)
+  if (!names.includes('after') || !names.includes('first')) return undefined
+  return {
+    style: 'cursor',
+    cursorParam: 'after',
+    nextPath: 'pageInfo.endCursor',
+    itemsPath,
+    hasMorePath: 'pageInfo.hasNextPage',
+  }
+}
+
+/** The operation, as the overrides see it. */
+function sourceOf(
+  connector: string,
+  operationType: 'query' | 'mutation',
+  field: GraphQLField<unknown, unknown>,
+  connection: boolean,
+): GraphqlSourceOperation {
+  const description = field.description?.trim() || undefined
+  return {
+    kind: 'graphql',
+    // The parity id uses the fixed words `Query` and `Mutation`, whatever the schema calls them.
+    operation: `${operationType === 'query' ? 'Query' : 'Mutation'}.${field.name}`,
+    operationType,
+    field: field.name,
+    returnType: String(field.type),
+    ...defined({ description }),
+    deprecated: field.deprecationReason != null,
+    defaultName: graphqlName(connector, { operationType, field: field.name, connection }),
+  }
+}
+
 class GraphqlReader {
   private readonly depth: number
   private readonly scalars: Readonly<Record<string, JsonSchema>>
@@ -126,93 +213,54 @@ class GraphqlReader {
     const { options } = this
     const named = getNamedType(field.type)
     const connection = this.connection(named)
-    const description = field.description?.trim() || undefined
-    const source: GraphqlSourceOperation = {
-      kind: 'graphql',
-      // The parity id uses the fixed words `Query` and `Mutation`, whatever the schema calls them.
-      operation: `${operationType === 'query' ? 'Query' : 'Mutation'}.${field.name}`,
-      operationType,
-      field: field.name,
-      returnType: String(field.type),
-      ...(description ? { description } : {}),
-      deprecated: field.deprecationReason != null,
-      defaultName: graphqlName(options.connector, {
-        operationType,
-        field: field.name,
-        connection: connection !== undefined,
-      }),
-    }
+    const source = sourceOf(options.connector, operationType, field, connection !== undefined)
     if (!keep(source, options)) return undefined
     const name = this.namer.name(source)
 
-    // Input: one property for each argument. The input object is the variables.
-    const properties: Record<string, JsonSchema> = {}
-    const required: string[] = []
-    const refs = new Set<string>()
-    for (const arg of field.args) {
-      let schema = this.inputSchema(arg.type, refs)
-      const extra: Record<string, unknown> = {}
-      if (arg.description) extra['description'] = arg.description
-      if (arg.defaultValue !== undefined) extra['default'] = arg.defaultValue
-      if (arg.deprecationReason != null) extra['deprecated'] = true
-      if (Object.keys(extra).length > 0) schema = { ...schema, ...extra }
-      properties[arg.name] = schema
-      if (isRequiredArgument(arg)) required.push(arg.name)
-    }
-    const input = this.bundle(
-      {
-        type: 'object',
-        properties,
-        ...(required.length > 0 ? { required } : {}),
-        additionalProperties: false,
-      },
-      refs,
-    )
-
+    const detected = connection && detectedPages(field, connection.items)
+    const input = this.input(field.args)
     const selection = this.select(field.type, this.depth)
-    const variables = field.args.map(arg => `$${arg.name}: ${String(arg.type)}`)
-    const args = field.args.map(arg => `${arg.name}: $${arg.name}`)
-    const head =
-      `${operationType} ${documentName(field.name)}` +
-      (variables.length > 0 ? `(${variables.join(', ')})` : '')
-    const call = field.name + (args.length > 0 ? `(${args.join(', ')})` : '')
-    const body =
-      selection.lines.length > 0 ? [`${call} {`, ...indent(selection.lines), '}'] : [call]
-    const document = [`${head} {`, ...indent(body), '}'].join('\n')
-
-    let detected: Pagination | undefined
-    const argNames = field.args.map(arg => arg.name)
-    if (connection && argNames.includes('after') && argNames.includes('first')) {
-      detected = {
-        style: 'cursor',
-        cursorParam: 'after',
-        nextPath: 'pageInfo.endCursor',
-        itemsPath: connection.items,
-        hasMorePath: 'pageInfo.hasNextPage',
-      }
-    }
-    const pagination = options.pagination ? options.pagination(source, detected) : detected
+    const pagination = chosenPagination(options, source, detected)
 
     return {
       kind: 'graphql',
       name,
       connector: options.connector,
       title: humanize(field.name),
-      description: description ?? `Runs the ${field.name} ${operationType}.`,
-      risk: options.risk?.(source, defaultRisk(source)) ?? defaultRisk(source),
+      description: source.description ?? `Runs the ${field.name} ${operationType}.`,
+      risk: chosenRisk(options, source),
       input,
       ...(options.output === false ? {} : { output: selection.schema }),
       generated: true,
       operation: source.operation,
-      ...(source.deprecated ? { deprecated: true } : {}),
+      ...defined({ deprecated: source.deprecated || undefined }),
       operationType,
-      document,
+      document: documentText(operationType, field, selection.lines),
       field: field.name,
-      ...(pagination ? { pagination } : {}),
+      ...defined({ pagination }),
     }
   }
 
   // ───────────── input ─────────────
+
+  /** One property for each argument. The input object is the variables. */
+  private input(args: readonly GraphQLArgument[]): JsonSchema {
+    const properties: Record<string, JsonSchema> = {}
+    const refs = new Set<string>()
+    for (const arg of args) {
+      properties[arg.name] = withTexts(this.inputSchema(arg.type, refs), arg)
+    }
+    const required = filledList(args.filter(isRequiredArgument).map(arg => arg.name))
+    return this.bundle(
+      {
+        type: 'object',
+        properties,
+        ...defined({ required }),
+        additionalProperties: false,
+      },
+      refs,
+    )
+  }
 
   private scalar(name: string): JsonSchema {
     return this.scalars[name] ?? {}
@@ -237,36 +285,18 @@ class GraphqlReader {
     if (this.defs.has(type.name)) return
     const def = { schema: {} as JsonSchema, deps: new Set<string>() }
     this.defs.set(type.name, def)
-    const description = type.description ? { description: type.description } : {}
     if (isEnumType(type)) {
       def.schema = {
         type: 'string',
         enum: type.getValues().map(value => value.name),
-        ...description,
+        ...descriptionOf(type),
       }
     } else if (isInputObjectType(type)) {
       const properties: Record<string, JsonSchema> = {}
-      const required: string[] = []
       for (const field of Object.values(type.getFields())) {
-        let schema = this.inputSchema(field.type, def.deps)
-        const extra: Record<string, unknown> = {}
-        if (field.description) extra['description'] = field.description
-        if (field.defaultValue !== undefined) extra['default'] = field.defaultValue
-        if (field.deprecationReason != null) extra['deprecated'] = true
-        if (Object.keys(extra).length > 0) schema = { ...schema, ...extra }
-        properties[field.name] = schema
-        if (isNonNullType(field.type) && field.defaultValue === undefined) {
-          required.push(field.name)
-        }
+        properties[field.name] = withTexts(this.inputSchema(field.type, def.deps), field)
       }
-      def.schema = {
-        type: 'object',
-        ...description,
-        properties,
-        ...(required.length > 0 ? { required } : {}),
-        additionalProperties: false,
-        ...(type.isOneOf ? { minProperties: 1, maxProperties: 1 } : {}),
-      }
+      def.schema = inputObject(type, properties)
     }
   }
 
@@ -347,29 +377,33 @@ class GraphqlReader {
         : this.selectNamed(edge, this.depth, false)
     }
     lines.push(`${connection.items} {`, ...indent(items.lines), '}')
-    const pageInfo = getNamedType(fields['pageInfo']!.type)
-    const pageFields = isObjectType(pageInfo) ? pageInfo.getFields() : {}
-    const pageLines: string[] = []
-    const pageProps: Record<string, JsonSchema> = {}
-    for (const key of ['hasNextPage', 'endCursor']) {
-      const field = pageFields[key]
-      if (!field) continue
-      pageLines.push(key)
-      pageProps[key] = this.wrap(field.type, this.leafSchema(getNamedType(field.type)))
-    }
-    if (pageLines.length === 0) pageLines.push('__typename')
-    lines.push('pageInfo {', ...indent(pageLines), '}')
+    const page = this.selectPageInfo(getNamedType(fields['pageInfo']!.type))
+    lines.push('pageInfo {', ...indent(page.lines), '}')
     return {
       lines,
       schema: {
         type: 'object',
         properties: {
           [connection.items]: this.wrap(itemsField.type, items.schema),
-          pageInfo: this.wrap(fields['pageInfo']!.type, { type: 'object', properties: pageProps }),
+          pageInfo: this.wrap(fields['pageInfo']!.type, page.schema),
         },
         required: [connection.items, 'pageInfo'],
       },
     }
+  }
+
+  private selectPageInfo(pageInfo: GraphQLNamedType): Selection {
+    const fields = isObjectType(pageInfo) ? pageInfo.getFields() : {}
+    const lines: string[] = []
+    const properties: Record<string, JsonSchema> = {}
+    for (const key of ['hasNextPage', 'endCursor']) {
+      const field = fields[key]
+      if (!field) continue
+      lines.push(key)
+      properties[key] = this.wrap(field.type, this.leafSchema(getNamedType(field.type)))
+    }
+    if (lines.length === 0) lines.push('__typename')
+    return { lines, schema: { type: 'object', properties } }
   }
 
   private selectUnion(members: readonly GraphQLObjectType[], depth: number): Selection {
@@ -393,21 +427,26 @@ class GraphqlReader {
     return { lines, schema: variants.length === 1 ? variants[0]! : { anyOf: variants } }
   }
 
+  /** `false`: a selection cannot have the field, or an earlier member has it with another type. */
+  private takes(field: GraphQLField<unknown, unknown>, shapes?: Map<string, string>): boolean {
+    if (field.args.some(isRequiredArgument)) return false
+    if (field.deprecationReason != null && !this.options.deprecatedFields) return false
+    if (!shapes) return true
+    const shape = String(field.type)
+    const known = shapes.get(field.name) ?? shape
+    if (known !== shape) return false
+    shapes.set(field.name, shape)
+    return true
+  }
+
   /** The scalars and enums of a type, and its nested objects while `depth` is above 0. */
   private selectFields(type: Composite, depth: number, shapes?: Map<string, string>): Selection {
     const lines: string[] = []
     const properties: Record<string, JsonSchema> = {}
     const required: string[] = []
     for (const field of Object.values(type.getFields())) {
-      if (field.args.some(isRequiredArgument)) continue
-      if (field.deprecationReason != null && !this.options.deprecatedFields) continue
+      if (!this.takes(field, shapes)) continue
       const named = getNamedType(field.type)
-      if (shapes) {
-        const shape = String(field.type)
-        const known = shapes.get(field.name)
-        if (known !== undefined && known !== shape) continue
-        shapes.set(field.name, shape)
-      }
       let schema: JsonSchema
       if (isLeafType(named)) {
         lines.push(field.name)
@@ -416,24 +455,28 @@ class GraphqlReader {
         // A nested connection is a second page of data: leave it to its own action.
         if (depth <= 0 || this.connection(named)) continue
         const nested = this.selectNamed(named, depth - 1, false)
-        if (nested.lines.length === 0) continue
         lines.push(`${field.name} {`, ...indent(nested.lines), '}')
         schema = nested.schema
       }
       properties[field.name] = this.wrap(field.type, schema)
       if (isNonNullType(field.type)) required.push(field.name)
     }
-    if (isInterfaceType(type) || lines.length === 0) {
-      lines.unshift('__typename')
-      properties['__typename'] = { type: 'string' }
-    }
-    return {
-      lines,
-      schema: {
-        type: 'object',
-        properties,
-        ...(required.length > 0 ? { required } : {}),
-      },
-    }
+    return fieldsSelection(type, lines, properties, required)
+  }
+}
+
+function fieldsSelection(
+  type: Composite,
+  lines: string[],
+  properties: Record<string, JsonSchema>,
+  required: readonly string[],
+): Selection {
+  if (isInterfaceType(type) || lines.length === 0) {
+    lines.unshift('__typename')
+    properties['__typename'] = { type: 'string' }
+  }
+  return {
+    lines,
+    schema: { type: 'object', properties, ...defined({ required: filledList(required) }) },
   }
 }

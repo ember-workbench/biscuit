@@ -4,17 +4,24 @@ import { isDict } from './util.js'
 
 const PREFIX = '#/$defs/'
 
+/** The items of a list, or the entries of an object. The key of an item is its index. */
+function entriesOf(schema: unknown): [string | number, unknown][] {
+  if (is.array(schema)) return [...schema.entries()]
+  return isDict(schema) ? Object.entries(schema) : []
+}
+
+/** The name in `#/$defs/<name>`. */
+function defName(ref: unknown): string | undefined {
+  return is.string(ref) && ref.startsWith(PREFIX) ? ref.slice(PREFIX.length) : undefined
+}
+
 /** The names of the definitions that a schema points at directly. `$defs` itself is not read. */
 export function directRefs(schema: unknown, out = new Set<string>(), top = true): Set<string> {
-  if (is.array(schema)) {
-    for (const item of schema) directRefs(item, out, false)
-  } else if (isDict(schema)) {
-    for (const [key, value] of Object.entries(schema)) {
-      if (key === '$defs' && top) continue
-      if (key === '$ref' && is.string(value) && value.startsWith(PREFIX)) {
-        out.add(value.slice(PREFIX.length))
-      } else if (is.object(value)) directRefs(value, out, false)
-    }
+  for (const [key, value] of entriesOf(schema)) {
+    if (key === '$defs' && top) continue
+    const name = key === '$ref' ? defName(value) : undefined
+    if (name !== undefined) out.add(name)
+    else if (is.object(value)) directRefs(value, out, false)
   }
   return out
 }
@@ -38,6 +45,12 @@ export interface SharedDef {
   uses: number
 }
 
+function used(def: SharedDef | null): SharedDef | undefined {
+  if (!def) return undefined
+  def.uses++
+  return def
+}
+
 /**
  * Finds the definitions that the schemas of many actions share. Two definitions are one when
  * they have one name and one content. The readers share the object, so the check is fast.
@@ -49,19 +62,20 @@ export class DefRegistry {
   /** Returns the shared definition, or `undefined` when the name has other content already. */
   register(name: string, schema: JsonSchema): SharedDef | undefined {
     const cached = this.byObject.get(schema)
-    if (cached !== undefined && (cached === null || cached.name === name)) {
-      if (cached) cached.uses++
-      return cached ?? undefined
-    }
-    const known = this.byName.get(name)
-    let def: SharedDef | null
-    if (!known) {
-      def = { name, schema, json: JSON.stringify(schema), uses: 0 }
-      this.byName.set(name, def)
-    } else def = known.json === JSON.stringify(schema) ? known : null
+    if (cached === null || cached?.name === name) return used(cached)
+    const def = this.find(name, schema)
     this.byObject.set(schema, def)
-    if (def) def.uses++
-    return def ?? undefined
+    return used(def)
+  }
+
+  /** The shared definition of this name. `null`: it has other content. */
+  private find(name: string, schema: JsonSchema): SharedDef | null {
+    const json = JSON.stringify(schema)
+    const known = this.byName.get(name)
+    if (known) return known.json === json ? known : null
+    const def = { name, schema, json, uses: 0 }
+    this.byName.set(name, def)
+    return def
   }
 
   /** Registers each definition of a schema. `false`: one of them clashes, keep the schema whole. */

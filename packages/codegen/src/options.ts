@@ -67,14 +67,26 @@ export function destructiveName(name: string): boolean {
  * destructive word, is `destructive`. Each other write is `write`. It never returns `public`.
  */
 export function defaultRisk(operation: SourceOperation): Risk {
-  if (operation.kind === 'rest') {
-    if (operation.method === 'GET') return 'read'
-    if (operation.method === 'DELETE') return 'destructive'
-    const id = operation.operationId ?? operation.defaultName
-    return destructiveName(id) ? 'destructive' : 'write'
-  }
-  if (operation.operationType === 'query') return 'read'
-  return destructiveName(operation.field) ? 'destructive' : 'write'
+  const verb = operation.kind === 'rest' ? operation.method : operation.operationType
+  if (verb === 'GET' || verb === 'query') return 'read'
+  if (verb === 'DELETE') return 'destructive'
+  const { defaultName } = operation
+  const id = operation.kind === 'rest' ? (operation.operationId ?? defaultName) : operation.field
+  return destructiveName(id) ? 'destructive' : 'write'
+}
+
+/** The risk of an operation, after the override. */
+export function chosenRisk<Op extends SourceOperation>(options: ReadOptions<Op>, source: Op): Risk {
+  return options.risk?.(source, defaultRisk(source)) ?? defaultRisk(source)
+}
+
+/** The pagination of an operation, after the override. */
+export function chosenPagination<Op extends SourceOperation>(
+  options: ReadOptions<Op>,
+  source: Op,
+  detected: Pagination | undefined,
+): Pagination | undefined {
+  return options.pagination ? options.pagination(source, detected) : detected
 }
 
 export function keep<Op extends SourceOperation>(operation: Op, options: ReadOptions<Op>): boolean {

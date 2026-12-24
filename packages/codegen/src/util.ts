@@ -6,6 +6,19 @@ export function isDict(value: unknown): value is Dict {
   return is.plainObject(value)
 }
 
+type Defined<T> = { [K in keyof T]: Exclude<T[K], undefined> }
+
+/** Leaves out each key that holds `undefined`. The order of the keys stays. */
+export function defined<T extends object>(value: T): Partial<Defined<T>> {
+  const entries = Object.entries(value).filter(([, item]) => item !== undefined)
+  return Object.fromEntries(entries) as Partial<Defined<T>>
+}
+
+/** The list, or `undefined` when it is empty. */
+export function filledList<T>(list: readonly T[]): T[] | undefined {
+  return list.length > 0 ? [...list] : undefined
+}
+
 /** Splits an identifier into words: `list-for_repo`, `postMessage` and `HTTPServer` all split. */
 export function words(text: string): string[] {
   return text
