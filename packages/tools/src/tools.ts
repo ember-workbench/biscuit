@@ -4,6 +4,7 @@ import {
   type ActionMeta,
   type Biscuit,
   type Caller,
+  type Connection,
   type Query,
   type RecordRef,
   type Risk,
@@ -252,18 +253,26 @@ function record(stored: StoredRecord): Record<string, unknown> {
   return rest
 }
 
+/** The keys that have a value. */
+function defined<T extends object>(value: T): T {
+  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T
+}
+
+const clipped = (text: string | undefined, max: number): string | undefined =>
+  text === undefined ? undefined : clip(text, max)
+
 function hit(stored: StoredRecord): Record<string, unknown> {
-  return {
+  return defined({
     connector: stored.connector,
     type: stored.type,
     id: stored.id,
-    ...(stored.shared ? { sharedType: stored.shared.type } : {}),
-    ...(stored.title === undefined ? {} : { title: clip(stored.title, 200) }),
-    ...(stored.url === undefined ? {} : { url: stored.url }),
-    ...(stored.text === undefined ? {} : { snippet: clip(stored.text, 300) }),
-    ...(stored.updatedAt === undefined ? {} : { updatedAt: stored.updatedAt }),
-    ...(stored.score === undefined ? {} : { score: stored.score }),
-  }
+    sharedType: stored.shared?.type,
+    title: clipped(stored.title, 200),
+    url: stored.url,
+    snippet: clipped(stored.text, 300),
+    updatedAt: stored.updatedAt,
+    score: stored.score,
+  })
 }
 
 function words(text: string): string[] {
@@ -274,41 +283,311 @@ function words(text: string): string[] {
     .filter(word => word !== '')
 }
 
+/** The points of one word: 4 for a word of the name, 2 for a part of it, more for the texts. */
+function pointsOf(meta: ActionMeta, term: string, nameWords: ReadonlySet<string>): number {
+  let points = 0
+  if (nameWords.has(term)) points += 4
+  else if (meta.name.toLowerCase().includes(term)) points += 2
+  if (meta.title.toLowerCase().includes(term)) points += 2
+  if (meta.description.toLowerCase().includes(term)) points += 1
+  return points
+}
+
 /** Ranks actions for a query. An action must hold one word of the query, at least. */
 export function rankActions(actions: readonly ActionMeta[], query: string): ActionMeta[] {
   const terms = [...new Set(words(query))]
   if (terms.length === 0) return [...actions]
   const exact = query.trim().toLowerCase()
-  const scored: { meta: ActionMeta; matched: number; score: number }[] = []
-  for (const meta of actions) {
-    const name = new Set(words(meta.name))
-    const lowerName = meta.name.toLowerCase()
-    const title = meta.title.toLowerCase()
-    const description = meta.description.toLowerCase()
-    let matched = 0
-    let score = lowerName === exact ? 100 : 0
-    for (const term of terms) {
-      let points = 0
-      if (name.has(term)) points += 4
-      else if (lowerName.includes(term)) points += 2
-      if (title.includes(term)) points += 2
-      if (description.includes(term)) points += 1
-      if (points > 0) matched += 1
-      score += points
+  const scored = actions.map(meta => {
+    const nameWords = new Set(words(meta.name))
+    const points = terms.map(term => pointsOf(meta, term, nameWords))
+    const bonus = (meta.name.toLowerCase() === exact ? 100 : 0) - (meta.deprecated ? 1 : 0)
+    return {
+      meta,
+      matched: points.filter(value => value > 0).length,
+      score: points.reduce((sum, value) => sum + value, bonus),
     }
-    if (meta.deprecated) score -= 1
-    if (matched > 0 || score > 0) scored.push({ meta, matched, score })
-  }
-  scored.sort(
-    (a, b) =>
-      b.matched - a.matched || b.score - a.score || a.meta.name.localeCompare(b.meta.name, 'en'),
-  )
-  return scored.map(entry => entry.meta)
+  })
+  return scored
+    .filter(({ matched, score }) => matched > 0 || score > 0)
+    .sort(
+      (a, b) =>
+        b.matched - a.matched || b.score - a.score || a.meta.name.localeCompare(b.meta.name, 'en'),
+    )
+    .map(entry => entry.meta)
 }
 
 function asObject(input: unknown): Record<string, unknown> {
   return is.plainObject(input) ? input : {}
 }
+
+async function guard(run: () => Promise<ToolResult>): Promise<ToolResult> {
+  try {
+    return await run()
+  } catch (error) {
+    return errorResult(error)
+  }
+}
+
+/** What each tool needs. */
+interface ToolContext {
+  readonly biscuit: Biscuit
+  readonly results: ResultOptions
+  readonly names: ToolNames
+  /** The actions that have a tool of their own. */
+  readonly direct: readonly ActionMeta[]
+  callerOf(callOptions?: ToolCallOptions): Promise<Caller>
+}
+
+/** The caller of a call: the one that the call names, else the one of `createTools`. */
+async function resolveCaller(source: CallerSource): Promise<Caller> {
+  const caller = is.function(source) ? await source() : source
+  if (!is.plainObject(caller) || !is.nonEmptyString(caller.tenant)) {
+    throw new BiscuitError('REFUSED', 'The call has no caller with a tenant.')
+  }
+  return caller
+}
+
+async function runAction(
+  context: ToolContext,
+  action: string,
+  input: unknown,
+  callOptions?: ToolCallOptions,
+): Promise<ToolResult> {
+  const { biscuit, results } = context
+  const { connectionId, signal } = callOptions ?? {}
+  const caller = await context.callerOf(callOptions)
+  const result = await biscuit.run(action, input ?? {}, caller, defined({ connectionId, signal }))
+  if (result.status === 'pending') return pendingResult(result.approval)
+  return contentResult(result.output, results, {
+    fields: { action, ...(result.rateLimit ? { rateLimit: result.rateLimit } : {}) },
+    ...(is.array(result.output) ? { list: '' } : {}),
+  })
+}
+
+/** The tool of one action. */
+const actionTool = (context: ToolContext, meta: ActionMeta): BiscuitTool => ({
+  name: context.names.toolName(meta.name),
+  title: meta.title,
+  description: describe(meta),
+  inputSchema: objectSchema(meta.input),
+  risk: meta.risk,
+  annotations: annotationsOf(meta.risk),
+  action: meta.name,
+  execute: (input, callOptions) => guard(() => runAction(context, meta.name, input, callOptions)),
+})
+
+/** A tool of Biscuit itself, which reads local data unless it says something else. */
+interface MetaTool {
+  readonly name: (typeof META_TOOL_NAMES)[number]
+  readonly title: string
+  readonly description: string
+  readonly risk?: Risk
+  readonly annotations?: ToolAnnotations
+  run(input: Record<string, unknown>, callOptions?: ToolCallOptions): Promise<ToolResult>
+}
+
+function metaTool(tool: MetaTool): BiscuitTool {
+  const { name, title, description, risk = 'read', annotations = READ_LOCAL } = tool
+  const inputSchema: ObjectSchema = SCHEMAS[name]
+  const shape = { name, connector: 'biscuit', title, description, risk, input: inputSchema }
+  return {
+    name,
+    title,
+    description,
+    inputSchema,
+    risk,
+    annotations,
+    execute: (input, callOptions) =>
+      guard(() => {
+        validateInput(shape, input ?? {})
+        return tool.run(asObject(input), callOptions)
+      }),
+  }
+}
+
+function findActionsTool({ biscuit, results, names, direct }: ToolContext): BiscuitTool {
+  const directNames = new Map(direct.map(action => [action.name, names.toolName(action.name)]))
+  const found = (action: ActionMeta): Record<string, unknown> => ({
+    action: action.name,
+    title: action.title,
+    description: clip(action.description.trim(), 300),
+    risk: action.risk,
+    ...(action.deprecated ? { deprecated: true } : {}),
+    ...(directNames.has(action.name) ? { tool: directNames.get(action.name) } : {}),
+    input: compactSchema(action.input),
+  })
+  return metaTool({
+    name: 'biscuit_find_actions',
+    title: 'Find actions',
+    description:
+      'Finds actions of the connected services (GitHub, Slack and others) by words. ' +
+      'Returns the name, the description, the risk label and a short input schema of each. ' +
+      'Run a result with biscuit_run_action.',
+    async run(input) {
+      const connector = input['connector'] as string | undefined
+      const risk = input['risk'] as Risk | undefined
+      const limit = (input['limit'] as number | undefined) ?? 10
+      const ranked = rankActions(
+        biscuit.actions(defined({ connector, risk })),
+        String(input['query']),
+      )
+      return plainResult(
+        { total: ranked.length, actions: ranked.slice(0, limit).map(found) },
+        { ...results, hint: 'Use a smaller limit or more exact words.' },
+      )
+    },
+  })
+}
+
+function runActionTool(context: ToolContext): BiscuitTool {
+  return metaTool({
+    name: 'biscuit_run_action',
+    title: 'Run an action',
+    description:
+      'Runs one action by its name, with an input that matches its schema. Find the name and ' +
+      'the schema with biscuit_find_actions. ' +
+      WRITE_NOTE +
+      ' A result with the status "pending_approval" means that nothing ran: do not try again.',
+    risk: 'destructive',
+    annotations: { readOnly: false, destructive: true, openWorld: true },
+    async run(input, callOptions) {
+      const given = String(input['action'])
+      const action = context.names.actionName(given) ?? given
+      const connectionId =
+        (input['connectionId'] as string | undefined) ?? callOptions?.connectionId
+      return runAction(context, action, input['input'], { ...callOptions, connectionId })
+    },
+  })
+}
+
+const QUERY_HINT = 'Use a smaller limit or a narrower query.'
+
+function queryTool({ biscuit, results, callerOf }: ToolContext): BiscuitTool {
+  return metaTool({
+    name: 'biscuit_query',
+    title: 'Query the mirror',
+    description:
+      'Lists and filters the records that Biscuit mirrors from the connected services. ' +
+      TYPES_NOTE +
+      ' The result holds the full records and a cursor when there is a next page.',
+    async run(input, callOptions) {
+      const caller = await callerOf(callOptions)
+      const query = { limit: 20, ...input } as Query
+      const { records, cursor } = await biscuit.query(query, caller)
+      return contentResult(
+        defined({ records: records.map(record), cursor }),
+        { ...results, hint: QUERY_HINT },
+        { list: 'records' },
+      )
+    },
+  })
+}
+
+/** The query of a search. The schema of the tool checked each value. */
+function searchQuery(input: Record<string, unknown>): Query {
+  const { text, limit, connectors, type, shared } = input as {
+    text: string
+    limit?: number
+    connectors?: string[]
+    type?: string
+    shared?: boolean
+  }
+  return {
+    search: String(text),
+    order: 'relevance',
+    limit: limit ?? 10,
+    ...defined({ connectors, type }),
+    ...(shared === true ? { shared: true } : {}),
+  }
+}
+
+function searchTool({ biscuit, results, callerOf }: ToolContext): BiscuitTool {
+  return metaTool({
+    name: 'biscuit_search',
+    title: 'Search the mirror',
+    description:
+      'Searches the mirrored records of each connected service by text, ranked. ' +
+      'Returns the reference, the title, the URL and a short part of the text of each hit. ' +
+      'Read a full record with biscuit_get_record. ' +
+      TYPES_NOTE,
+    async run(input, callOptions) {
+      const caller = await callerOf(callOptions)
+      const page = await biscuit.query(searchQuery(input), caller)
+      return contentResult(
+        { hits: page.records.map(hit) },
+        { ...results, hint: QUERY_HINT },
+        { list: 'hits' },
+      )
+    },
+  })
+}
+
+function getRecordTool({ biscuit, results, callerOf }: ToolContext): BiscuitTool {
+  return metaTool({
+    name: 'biscuit_get_record',
+    title: 'Get a record',
+    description: 'Reads one mirrored record by its connector, native type and id.',
+    async run(input, callOptions) {
+      const caller = await callerOf(callOptions)
+      const stored = await biscuit.get(input as unknown as RecordRef, caller)
+      if (stored === undefined) {
+        return errorFields('NOT_FOUND', 'No such record, or the caller cannot see it.')
+      }
+      const hint = 'The record is too long to show in full.'
+      return contentResult(record(stored), { ...results, hint })
+    },
+  })
+}
+
+function linksTool({ biscuit, results, callerOf }: ToolContext): BiscuitTool {
+  return metaTool({
+    name: 'biscuit_links',
+    title: 'Get the links of a record',
+    description:
+      'Lists the links between one mirrored record and other records, in each service. ' +
+      'A link has a relation such as "mentions" or "same-person".',
+    async run(input, callOptions) {
+      const caller = await callerOf(callOptions)
+      const links = await biscuit.links(input as unknown as RecordRef, caller)
+      return contentResult({ links }, results, { list: 'links' })
+    },
+  })
+}
+
+/** `true` for a connection that the caller can use: an install, or a grant of the caller. */
+function isUsable(connection: Connection, { userId }: Caller): boolean {
+  if (connection.status === 'removed') return false
+  return connection.kind === 'install' || (userId !== undefined && connection.userId === userId)
+}
+
+function listConnectionsTool({ biscuit, results, callerOf }: ToolContext): BiscuitTool {
+  // Only these fields. The scopes, the meta and each credential stay in the server.
+  const shown = (connection: Connection): Record<string, unknown> => ({
+    id: connection.id,
+    connector: connection.connector,
+    kind: connection.kind,
+    accountLabel: connection.accountLabel ?? connection.account,
+    status: connection.status,
+  })
+  return metaTool({
+    name: 'biscuit_list_connections',
+    title: 'List connections',
+    description:
+      'Lists the connections that the caller can use: the id, the connector, the kind ' +
+      '("user": the grant of the caller; "install": a bot or an app install), the account ' +
+      'label and the status.',
+    async run(_input, callOptions) {
+      const caller = await callerOf(callOptions)
+      const all = await biscuit.connections.list(caller)
+      const connections = all.filter(connection => isUsable(connection, caller)).map(shown)
+      return contentResult({ connections }, results, { list: 'connections' })
+    },
+  })
+}
+
+const DISCOVERY_TOOLS = [findActionsTool, runActionTool]
+const MIRROR_TOOLS = [queryTool, searchTool, getRecordTool, linksTool, listConnectionsTool]
 
 /**
  * Turns the actions and the mirror of a `Biscuit` into tools for an agent.
@@ -331,258 +610,14 @@ export function createTools(biscuit: Biscuit, options: CreateToolsOptions): Bisc
     { reserved: META_TOOL_NAMES },
   )
   const direct = pickDirect(all, options.actions)
-
-  async function callerOf(callOptions?: ToolCallOptions): Promise<Caller> {
-    const source = callOptions?.caller ?? options.caller
-    const caller = is.function(source) ? await source() : source
-    if (!is.plainObject(caller) || !is.nonEmptyString(caller.tenant)) {
-      throw new BiscuitError('REFUSED', 'The call has no caller with a tenant.')
-    }
-    return caller
-  }
-
-  async function guard(run: () => Promise<ToolResult>): Promise<ToolResult> {
-    try {
-      return await run()
-    } catch (error) {
-      return errorResult(error)
-    }
-  }
-
-  async function runAction(
-    action: string,
-    input: unknown,
-    callOptions: ToolCallOptions | undefined,
-    connectionId: string | undefined,
-  ): Promise<ToolResult> {
-    const caller = await callerOf(callOptions)
-    const result = await biscuit.run(action, input ?? {}, caller, {
-      ...(connectionId === undefined ? {} : { connectionId }),
-      ...(callOptions?.signal === undefined ? {} : { signal: callOptions.signal }),
-    })
-    if (result.status === 'pending') return pendingResult(result.approval)
-    return contentResult(result.output, results, {
-      fields: { action, ...(result.rateLimit ? { rateLimit: result.rateLimit } : {}) },
-      ...(is.array(result.output) ? { list: '' } : {}),
-    })
-  }
-
-  const tools: BiscuitTool[] = direct.map(meta => ({
-    name: names.toolName(meta.name),
-    title: meta.title,
-    description: describe(meta),
-    inputSchema: objectSchema(meta.input),
-    risk: meta.risk,
-    annotations: annotationsOf(meta.risk),
-    action: meta.name,
-    execute: (input, callOptions) =>
-      guard(() => runAction(meta.name, input, callOptions, callOptions?.connectionId)),
-  }))
-
-  function meta(
-    name: (typeof META_TOOL_NAMES)[number],
-    title: string,
-    description: string,
-    risk: Risk,
-    annotations: ToolAnnotations,
-    run: (input: Record<string, unknown>, callOptions?: ToolCallOptions) => Promise<ToolResult>,
-  ): BiscuitTool {
-    const inputSchema: ObjectSchema = SCHEMAS[name]
-    const shape = { name, connector: 'biscuit', title, description, risk, input: inputSchema }
-    return {
-      name,
-      title,
-      description,
-      inputSchema,
-      risk,
-      annotations,
-      execute: (input, callOptions) =>
-        guard(() => {
-          validateInput(shape, input ?? {})
-          return run(asObject(input), callOptions)
-        }),
-    }
-  }
-
-  if (options.discovery ?? true) {
-    const directNames = new Map(direct.map(action => [action.name, names.toolName(action.name)]))
-    tools.push(
-      meta(
-        'biscuit_find_actions',
-        'Find actions',
-        'Finds actions of the connected services (GitHub, Slack and others) by words. ' +
-          'Returns the name, the description, the risk label and a short input schema of each. ' +
-          'Run a result with biscuit_run_action.',
-        'read',
-        READ_LOCAL,
-        async input => {
-          const connector = input['connector'] as string | undefined
-          const risk = input['risk'] as Risk | undefined
-          const limit = (input['limit'] as number | undefined) ?? 10
-          const pool = biscuit.actions({
-            ...(connector === undefined ? {} : { connector }),
-            ...(risk === undefined ? {} : { risk }),
-          })
-          const ranked = rankActions(pool, String(input['query']))
-          return plainResult(
-            {
-              total: ranked.length,
-              actions: ranked.slice(0, limit).map(action => ({
-                action: action.name,
-                title: action.title,
-                description: clip(action.description.trim(), 300),
-                risk: action.risk,
-                ...(action.deprecated ? { deprecated: true } : {}),
-                ...(directNames.has(action.name) ? { tool: directNames.get(action.name) } : {}),
-                input: compactSchema(action.input),
-              })),
-            },
-            { ...results, hint: 'Use a smaller limit or more exact words.' },
-          )
-        },
-      ),
-      meta(
-        'biscuit_run_action',
-        'Run an action',
-        'Runs one action by its name, with an input that matches its schema. Find the name and ' +
-          'the schema with biscuit_find_actions. ' +
-          WRITE_NOTE +
-          ' A result with the status "pending_approval" means that nothing ran: do not try again.',
-        'destructive',
-        { readOnly: false, destructive: true, openWorld: true },
-        async (input, callOptions) => {
-          const given = String(input['action'])
-          const action = names.actionName(given) ?? given
-          const connectionId =
-            (input['connectionId'] as string | undefined) ?? callOptions?.connectionId
-          return runAction(action, input['input'], callOptions, connectionId)
-        },
-      ),
-    )
-  }
-
-  if (options.mirror ?? true) {
-    const queryHint = 'Use a smaller limit or a narrower query.'
-    tools.push(
-      meta(
-        'biscuit_query',
-        'Query the mirror',
-        'Lists and filters the records that Biscuit mirrors from the connected services. ' +
-          TYPES_NOTE +
-          ' The result holds the full records and a cursor when there is a next page.',
-        'read',
-        READ_LOCAL,
-        async (input, callOptions) => {
-          const caller = await callerOf(callOptions)
-          const query = { limit: 20, ...input } as Query
-          const page = await biscuit.query(query, caller)
-          return contentResult(
-            {
-              records: page.records.map(record),
-              ...(page.cursor === undefined ? {} : { cursor: page.cursor }),
-            },
-            { ...results, hint: queryHint },
-            { list: 'records' },
-          )
-        },
-      ),
-      meta(
-        'biscuit_search',
-        'Search the mirror',
-        'Searches the mirrored records of each connected service by text, ranked. ' +
-          'Returns the reference, the title, the URL and a short part of the text of each hit. ' +
-          'Read a full record with biscuit_get_record. ' +
-          TYPES_NOTE,
-        'read',
-        READ_LOCAL,
-        async (input, callOptions) => {
-          const caller = await callerOf(callOptions)
-          const query: Query = {
-            search: String(input['text']),
-            order: 'relevance',
-            limit: (input['limit'] as number | undefined) ?? 10,
-            ...(input['connectors'] === undefined
-              ? {}
-              : { connectors: input['connectors'] as string[] }),
-            ...(input['type'] === undefined ? {} : { type: String(input['type']) }),
-            ...(input['shared'] === true ? { shared: true } : {}),
-          }
-          const page = await biscuit.query(query, caller)
-          return contentResult(
-            { hits: page.records.map(hit) },
-            { ...results, hint: queryHint },
-            { list: 'hits' },
-          )
-        },
-      ),
-      meta(
-        'biscuit_get_record',
-        'Get a record',
-        'Reads one mirrored record by its connector, native type and id.',
-        'read',
-        READ_LOCAL,
-        async (input, callOptions) => {
-          const caller = await callerOf(callOptions)
-          const stored = await biscuit.get(input as unknown as RecordRef, caller)
-          if (stored === undefined) {
-            return errorFields('NOT_FOUND', 'No such record, or the caller cannot see it.')
-          }
-          return contentResult(record(stored), {
-            ...results,
-            hint: 'The record is too long to show in full.',
-          })
-        },
-      ),
-      meta(
-        'biscuit_links',
-        'Get the links of a record',
-        'Lists the links between one mirrored record and other records, in each service. ' +
-          'A link has a relation such as "mentions" or "same-person".',
-        'read',
-        READ_LOCAL,
-        async (input, callOptions) => {
-          const caller = await callerOf(callOptions)
-          const links = await biscuit.links(input as unknown as RecordRef, caller)
-          return contentResult({ links }, results, { list: 'links' })
-        },
-      ),
-      meta(
-        'biscuit_list_connections',
-        'List connections',
-        'Lists the connections that the caller can use: the id, the connector, the kind ' +
-          '("user": the grant of the caller; "install": a bot or an app install), the account ' +
-          'label and the status.',
-        'read',
-        READ_LOCAL,
-        async (_input, callOptions) => {
-          const caller = await callerOf(callOptions)
-          const connections = await biscuit.connections.list(caller)
-          return contentResult(
-            {
-              // Only these fields. The scopes, the meta and each credential stay in the server.
-              connections: connections
-                .filter(
-                  connection =>
-                    connection.status !== 'removed' &&
-                    (connection.kind === 'install' ||
-                      (caller.userId !== undefined && connection.userId === caller.userId)),
-                )
-                .map(connection => ({
-                  id: connection.id,
-                  connector: connection.connector,
-                  kind: connection.kind,
-                  accountLabel: connection.accountLabel ?? connection.account,
-                  status: connection.status,
-                })),
-            },
-            results,
-            { list: 'connections' },
-          )
-        },
-      ),
-    )
-  }
-  return tools
+  const callerOf = (callOptions?: ToolCallOptions): Promise<Caller> =>
+    resolveCaller(callOptions?.caller ?? options.caller)
+  const context: ToolContext = { biscuit, results, names, direct, callerOf }
+  const makers = [
+    ...((options.discovery ?? true) ? DISCOVERY_TOOLS : []),
+    ...((options.mirror ?? true) ? MIRROR_TOOLS : []),
+  ]
+  return [...direct.map(meta => actionTool(context, meta)), ...makers.map(make => make(context))]
 }
 
 /** The names of the tools, with the way back to the action names. */
