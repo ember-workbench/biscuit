@@ -112,7 +112,15 @@ async function identify(context: AuthContext, credentials: Credentials): Promise
     throw new BiscuitError('INVALID_INPUT', 'Benchdog: the token is missing.')
   }
   const headers = new Headers({ accept: 'application/json', ...SOURCE_HEADER })
-  setToken(headers, header, scheme, credentials.accessToken)
+  try {
+    setToken(headers, header, scheme, credentials.accessToken)
+  } catch {
+    // The error of `Headers` shows the value.
+    throw new BiscuitError(
+      'INVALID_INPUT',
+      'Benchdog: the token has a character that a header cannot hold.',
+    )
+  }
 
   let response: Response
   try {

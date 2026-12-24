@@ -38,3 +38,19 @@ it('reads a Retry-After that no date can hold', () => {
   const headers = new Headers({ 'retry-after': '1e20' })
   expect(rateLimit({ status: 429, headers })).toEqual({ remaining: 0 })
 })
+
+it('does not show a token that a header cannot hold', async () => {
+  const h = await harness(benchdog, {
+    connection: false,
+    serviceOptions: { baseUrl: BASE_URL },
+    settings: { baseUrl: BASE_URL },
+    routes: service => void benchdogRoutes(service),
+  })
+  const connected = h.biscuit.connections.createWithToken('benchdog', {
+    caller: h.caller,
+    credentials: { accessToken: 'first-line\nsecond-line' },
+  })
+  const error = await connected.catch((failure: unknown) => failure as Error)
+  expect(error).toMatchObject({ code: 'INVALID_INPUT' })
+  expect((error as Error).message).not.toContain('second-line')
+})
