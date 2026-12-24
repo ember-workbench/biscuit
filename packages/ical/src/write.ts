@@ -58,10 +58,13 @@ function eventLines(event: CalendarEvent, stamp: string): string[] {
       : ['', `${compact(iso.slice(0, 19))}Z`]
   }
   const time = (name: string, text: string): string => `${name}${value(text).join(':')}`
-  const times = (name: string, list: readonly string[] | undefined): string[] =>
-    list === undefined || list.length === 0
-      ? []
-      : [`${name}${value(list[0]!)[0]}:${list.map(item => value(item)[1]).join(',')}`]
+  /** One line for each set of parameters: a line has one VALUE and one TZID for all its values. */
+  const times = (name: string, list: readonly string[] = []): string[] => {
+    const byParams = new Map<string, string[]>()
+    for (const [params, item] of list.map(value))
+      byParams.set(params, [...(byParams.get(params) ?? []), item])
+    return [...byParams].map(([params, items]) => `${name}${params}:${items.join(',')}`)
+  }
   const text = (name: string, content: string | undefined): string[] =>
     content === undefined ? [] : [`${name}:${escapeText(content)}`]
 
