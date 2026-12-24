@@ -15,11 +15,20 @@ export interface OpenApiValidator {
 
 type Doc = Record<string, unknown>
 
+/** A `$ref` is a URL, so a sign in a name can be encoded. A bad code stays as it is. */
+function percentDecoded(text: string): string {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return text
+  }
+}
+
 function pointerGet(doc: unknown, ref: string): unknown {
   if (!ref.startsWith('#/')) return undefined
   let current: unknown = doc
   for (const raw of ref.slice(2).split('/')) {
-    const key = raw.replace(/~1/g, '/').replace(/~0/g, '~')
+    const key = percentDecoded(raw).replace(/~1/g, '/').replace(/~0/g, '~')
     if (isArray(current)) current = current[Number(key)]
     else if (isPlainObject(current)) current = current[key]
     else return undefined
@@ -27,8 +36,9 @@ function pointerGet(doc: unknown, ref: string): unknown {
   return current
 }
 
+/** A name with letters and digits only. Two refs never get the same name. */
 function defName(ref: string): string {
-  return ref.replace(/[^A-Za-z0-9]+/g, '_')
+  return ref.replace(/[^A-Za-z0-9]/g, sign => `_${sign.charCodeAt(0).toString(16)}_`)
 }
 
 const SCHEMA_MAPS = new Set(['properties', 'patternProperties', '$defs', 'definitions'])

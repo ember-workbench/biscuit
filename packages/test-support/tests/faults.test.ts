@@ -72,3 +72,44 @@ describe('fakeService', () => {
     expect(await response.json()).toEqual({ data: { search: { query: 'a', id: '1' } } })
   })
 })
+
+describe('the OpenAPI check', () => {
+  const answer = async (schemas: Record<string, unknown>, properties: object, body: object) => {
+    const service = fakeService({
+      baseUrl: BASE,
+      openapi: {
+        openapi: '3.0.0',
+        paths: {
+          '/x': {
+            get: {
+              responses: {
+                200: {
+                  content: { 'application/json': { schema: { type: 'object', properties } } },
+                },
+              },
+            },
+          },
+        },
+        components: { schemas },
+      },
+    })
+    service.on('GET', '/x', body)
+    await service.fetch(`${BASE}/x`)
+    return service.violations
+  }
+
+  it('keeps two definitions apart when their names differ in a sign only', async () => {
+    const schemas = { 'a.b': { type: 'string' }, 'a-b': { type: 'number' } }
+    const properties = {
+      one: { $ref: '#/components/schemas/a.b' },
+      two: { $ref: '#/components/schemas/a-b' },
+    }
+    expect(await answer(schemas, properties, { one: 'x', two: 2 })).toEqual([])
+    expect(await answer(schemas, properties, { one: 'x', two: 'y' })).toHaveLength(1)
+  })
+
+  it('finds a definition whose name has an encoded sign', async () => {
+    const properties = { one: { $ref: '#/components/schemas/Page%3CItem%3E' } }
+    expect(await answer({ 'Page<Item>': { type: 'string' } }, properties, { one: 'x' })).toEqual([])
+  })
+})
