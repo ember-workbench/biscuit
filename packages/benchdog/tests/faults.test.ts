@@ -23,3 +23,13 @@ it('reads the whole audit history of an environment that appears later', async (
   expect(poll.records.map(record => record.id)).toEqual([5, 4, 3, 2, 1].map(seq => `canary/${seq}`))
   expect(JSON.parse(poll.pages.at(-1)?.nextPoll ?? '{}').seqs.canary).toBe(5)
 })
+
+it.each(['flags', 'audit'])('%s: backfills an environment named constructor', async name => {
+  const { h, state } = await setup()
+  state.environments = [{ name: 'constructor', protected: false, promotesTo: null }]
+  state.flags = Object.fromEntries([['constructor', { probe: { key: 'probe' } }]])
+  state.audit = Object.fromEntries([['constructor', [entry('constructor', 1)]]])
+  const run = await h.sync(name)
+  expect(run.records).toHaveLength(1)
+  expect(JSON.parse(run.pages.at(-1)?.nextPoll ?? '{}').seqs).toEqual({ constructor: 1 })
+})

@@ -73,6 +73,11 @@ function readState(cursor: string | undefined): State | undefined {
   return value as unknown as State
 }
 
+/** The newest `seq` that the mirror has. `undefined`: the environment is new. */
+function seqOf({ seqs }: State, environment: string): number | undefined {
+  return Object.hasOwn(seqs, environment) ? seqs[environment] : undefined
+}
+
 function path(...parts: string[]): string {
   return `/${parts.map(part => encodeURIComponent(part)).join('/')}`
 }
@@ -244,7 +249,7 @@ const flags: SyncResource = {
     const state = await begin(context, cursor)
     const environment = state.envs[state.index]
     if (environment === undefined) return advance(state, state.envs, state.index, [])
-    const last = state.seqs[environment]
+    const last = seqOf(state, environment)
     let changes: Change[] = []
     let top = last
     try {
@@ -314,7 +319,7 @@ const audit: SyncResource = {
     const state = await begin(context, cursor)
     const environment = state.envs[state.index]
     if (environment === undefined) return advance(state, state.envs, state.index, [])
-    const last = state.seqs[environment]
+    const last = seqOf(state, environment)
     try {
       // With a `before`, a new environment is in the middle of its backfill.
       if (state.phase === 'poll' && last !== undefined && state.before === undefined) {
