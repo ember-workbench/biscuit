@@ -109,6 +109,13 @@ describe('OpenAPI parameters', () => {
   })
 })
 
+describe('a summary or a description of spaces only', () => {
+  it('counts as no text', () => {
+    const op = post({ operationId: 'things/make', summary: ' ', description: '\n' })
+    expect([op.title, op.description]).toEqual(['Make', 'POST /things'])
+  })
+})
+
 describe('OpenAPI bodies', () => {
   it('has no body when the request says nothing about it', () => {
     for (const requestBody of [{}, { content: {} }, { content: { 'application/json': {} } }]) {

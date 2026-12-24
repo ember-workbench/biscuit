@@ -102,6 +102,11 @@ const NEXT_PARENTS = ['response_metadata', 'meta', 'metadata', 'pagination', 'pa
 const MORE_KEYS = ['has_more', 'hasMore', 'has_next_page', 'hasNextPage']
 const ITEM_KEYS = ['results', 'items', 'data', 'nodes', 'values', 'records', 'entries']
 
+/** The text with no space around it, or `undefined` when nothing is left. */
+function trimmed(value: unknown): string | undefined {
+  return is.string(value) ? value.trim() || undefined : undefined
+}
+
 /**
  * Reads an OpenAPI 3.0 or 3.1 document, or a Swagger 2.0 document, and returns one data action
  * for each operation. `source` is the parsed document, or its JSON or YAML text.
@@ -162,10 +167,8 @@ class OpenApiReader {
     const { options } = this
     const operationId = is.nonEmptyString(raw['operationId']) ? raw['operationId'] : undefined
     const tags = is.array(raw['tags']) ? raw['tags'].filter(tag => is.string(tag)) : []
-    const summary = is.nonEmptyString(raw['summary']) ? raw['summary'].trim() : undefined
-    const description = is.nonEmptyString(raw['description'])
-      ? raw['description'].trim()
-      : undefined
+    const summary = trimmed(raw['summary'])
+    const description = trimmed(raw['description'])
     const source: RestSourceOperation = {
       kind: 'rest',
       operation: `${method} ${path}`,
