@@ -40,3 +40,35 @@ describe('recordProblems: data that JSON changes', () => {
     expect(data({ a: [1, null, 'x', { b: false }], c: undefined })).toEqual([])
   })
 })
+
+describe('fakeService', () => {
+  it('fails a route of another origin that has a parameter', async () => {
+    const service = fakeService({ baseUrl: BASE })
+    service.on('GET', 'https://files.test/f/{id}', { ok: true })
+    service.fail({ status: 500, path: 'https://files.test/f/{id}' })
+    expect((await service.fetch('https://files.test/f/7')).status).toBe(500)
+  })
+
+  it('does not record a GraphQL call with no route when it is not strict', async () => {
+    const service = fakeService({ baseUrl: BASE, strict: false })
+    const response = await service.fetch(`${BASE}/graphql`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: '{ viewer { id } }' }),
+    })
+    expect(response.status).toBe(404)
+    expect(service.unmatched).toEqual([])
+    service.verify()
+  })
+
+  it('reads the short form of a GraphQL query with a field that is named query', async () => {
+    const service = fakeService({ baseUrl: BASE })
+    service.graphql('search', { query: 'a', id: '1' })
+    const response = await service.fetch(`${BASE}/graphql`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: '{ search { query { id } } }' }),
+    })
+    expect(await response.json()).toEqual({ data: { search: { query: 'a', id: '1' } } })
+  })
+})

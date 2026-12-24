@@ -200,7 +200,9 @@ export function parseGraphqlOperation(
   let start = -1
   let operationType: FakeGraphqlCall['operationType'] = 'query'
   let name: string | undefined
-  for (let match = header.exec(text); match; match = header.exec(text)) {
+  // The short form has no header: `{ viewer { id } }`. A field can have the name `query`.
+  const short = /^\s*\{/.test(text)
+  for (let match = short ? null : header.exec(text); match; match = header.exec(text)) {
     if (operationName === undefined || match[2] === operationName) {
       operationType = match[1] as FakeGraphqlCall['operationType']
       name = match[2]
@@ -208,7 +210,6 @@ export function parseGraphqlOperation(
       break
     }
   }
-  // The short form: `{ viewer { id } }`.
   if (start === -1) start = 0
   // Skip the variable definitions, which can hold braces in default values.
   let index = start
@@ -390,7 +391,8 @@ export function fakeService(options: FakeServiceOptions): FakeService {
     if (isString(failure.path) && /^https?:\/\//i.test(failure.path)) {
       const target = new URL(failure.path)
       return (
-        target.origin === url.origin && pathMatcher(target.pathname)(url.pathname) !== undefined
+        target.origin === url.origin &&
+        pathMatcher(decodeURI(target.pathname))(url.pathname) !== undefined
       )
     }
     return underBase(url) && pathMatcher(failure.path)(relativePath(url)) !== undefined
@@ -505,7 +507,7 @@ export function fakeService(options: FakeServiceOptions): FakeService {
     } else if (viaGraphql && graphql) {
       answer = await answerGraphql(graphql, request)
       if (answer === undefined) {
-        unmatched.push(request)
+        if (strict) unmatched.push(request)
         const what = `GraphQL ${graphql.operationName ?? graphql.field}`
         return toResponse(
           reply({ error: `fake-service: no route for ${what}`, strict }, { status: 404 }),
