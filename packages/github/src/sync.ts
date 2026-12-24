@@ -39,6 +39,11 @@ const OVERLAP_MS = 60_000
 
 type Query = Readonly<Record<string, string | number | undefined>>
 
+/** `owner/repo`. A part `.` or `..` is no name: it changes the path of a request. */
+function isRepoName(text: string): boolean {
+  return /^[^/\s]+\/[^/\s]+$/.test(text) && !text.split('/').some(part => /^\.\.?$/.test(part))
+}
+
 /** `owner/repo` as two path parts. */
 function repoPath(repo: string): string {
   return repo.split('/').map(encodeURIComponent).join('/')
@@ -273,7 +278,7 @@ async function fetchRecord(
   ref: RecordRef,
 ): Promise<MirrorRecord | undefined> {
   if (ref.type === 'repo') {
-    if (!/^[^/\s]+\/[^/\s]+$/.test(ref.id)) return undefined
+    if (!isRepoName(ref.id)) return undefined
     const repo = await getOrUndefined<GithubRepo>(context, `/repos/${repoPath(ref.id)}`)
     return repo ? repoRecord(repo) : undefined
   }
@@ -282,7 +287,7 @@ async function fetchRecord(
     return user ? userRecord(user) : undefined
   }
   const id = parseId(ref.id)
-  if (!id) return undefined
+  if (!id || !isRepoName(id.repo)) return undefined
   const base = `/repos/${repoPath(id.repo)}`
   const numeric = (prefix: string): string | undefined => {
     const rest = id.rest.startsWith(prefix) ? id.rest.slice(prefix.length) : ''

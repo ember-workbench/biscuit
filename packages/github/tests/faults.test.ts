@@ -92,3 +92,14 @@ it('names a GraphQL answer about the rate limit RATE_LIMITED', async () => {
     details: { rateLimit: { remaining: 0, resetAt: '2026-12-11T01:00:00.000Z' } },
   })
 })
+
+it.each([
+  ['repo', '../user'],
+  ['repo', 'octocat/..'],
+  ['issue', '../user#1'],
+  ['pull_request', 'octocat/.#1'],
+])('sends no request for the %s %s', async (type, id) => {
+  const h = await harness(connector, { connection: installConnection, routes: smallGithub, now })
+  await h.biscuit.apply(h.connection, [{ op: 'refetch', ref: { connector: 'github', type, id } }])
+  expect(h.service.requests).toEqual([])
+})
