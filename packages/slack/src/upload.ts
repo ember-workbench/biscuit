@@ -17,6 +17,14 @@ export interface UploadFileInput {
   readonly snippet_type?: string
 }
 
+/** `Buffer` drops each character that is not base64, so a wrong text makes a broken file. */
+function base64Bytes(name: string, text: string): Uint8Array<ArrayBuffer> {
+  if (!/^[\w+/-]*={0,2}$/.test(text.replace(/\s+/g, ''))) {
+    throw new BiscuitError('INVALID_INPUT', `${name}: content_base64 is not base64.`)
+  }
+  return Uint8Array.from(Buffer.from(text, 'base64'))
+}
+
 /**
  * `files.uploadV2` is not one Slack method. The official SDK runs three calls, and this
  * action does the same:
@@ -61,7 +69,7 @@ export const uploadFile: Action<UploadFileInput, unknown> = defineAction({
     }
     const bytes = isString(input.content)
       ? new TextEncoder().encode(input.content)
-      : Uint8Array.from(Buffer.from(input.content_base64 ?? '', 'base64'))
+      : base64Bytes(name, input.content_base64 ?? '')
     if (bytes.byteLength === 0) {
       throw new BiscuitError('INVALID_INPUT', `${name}: the file is empty.`)
     }

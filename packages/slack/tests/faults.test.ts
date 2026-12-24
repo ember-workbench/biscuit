@@ -93,3 +93,16 @@ describe('a token refresh that fails for a time', () => {
     expect(status).not.toBe('needs-reauth')
   })
 })
+
+describe('slack.files.uploadV2', () => {
+  it.each(['data:text/plain;base64,aGVsbG8=', 'hello, world', 'aGVsbG8=aGVsbG8='])(
+    'refuses a text that is not base64: %s',
+    async text => {
+      const h = await harness(slack, { connection })
+      const input = { filename: 'a.txt', content_base64: text }
+      const error = await caught(() => h.run('slack.files.uploadV2', input))
+      expect(isBiscuitError(error, 'INVALID_INPUT')).toBe(true)
+      expect(h.service.requests).toHaveLength(0)
+    },
+  )
+})
