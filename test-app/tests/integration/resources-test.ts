@@ -613,6 +613,42 @@ module('resources', function (hooks) {
     assert.false(issues.hasMore)
   })
 
+  test('configure: a new client does not show the approvals of the last one', async function (assert) {
+    const slow = gate()
+    const waiting = approval({ id: 'first' })
+    const clientOf = (title: string, list: ReturnType<typeof approval>[], wait?: Promise<void>) =>
+      ({
+        approvals: { list: async () => list, approve: async () => waiting },
+        actions: {
+          async get(name: string) {
+            await wait
+            return actionMeta({ name, title })
+          },
+        },
+      }) as unknown as BiscuitClient
+    const service = biscuitService()
+    service.configure({ client: clientOf('First', [], slow.wait) })
+    await service.approve('first')
+    const first = service.loadActionMeta(waiting.action)
+    const list = approvals(holder(this))
+    void list.approvals
+    await list.settled
+    assert.deepEqual(
+      list.approvals.map(item => item.id),
+      ['first'],
+    )
+
+    service.configure({ client: clientOf('Second', []) })
+    slow.open()
+    await first
+    assert.deepEqual(list.approvals, [])
+    await settled()
+    assert.deepEqual(list.approvals, [])
+    assert.strictEqual(service.actionMeta(waiting.action), undefined)
+    await service.loadActionMeta(waiting.action)
+    assert.strictEqual(service.actionMeta(waiting.action)?.title, 'Second')
+  })
+
   test('live: a record resource follows an upsert and a remove of its record', async function (assert) {
     const live = new FakeLive()
     biscuitService().configure({ baseUrl: '/biscuit', live })
