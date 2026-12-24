@@ -7,6 +7,7 @@ import {
   DEFAULT_BOT_SCOPES,
   DEFAULT_USER_SCOPES,
   REAUTH_ERRORS,
+  TEMPORARY_ERRORS,
   TOKEN_URL,
 } from './endpoints.js'
 import { isoAt } from './time.js'
@@ -186,8 +187,14 @@ async function refresh(
     })
   }
   const token: unknown = await response.json().catch(() => undefined)
+  if (response.ok && !isPlainObject(token)) {
+    throw new BiscuitError('UPSTREAM', 'The Slack token refresh gave no JSON object.')
+  }
   if (!response.ok || !isPlainObject(token) || token['ok'] === false) {
     const error = isPlainObject(token) ? code(token['error']) : `status_${response.status}`
+    if (TEMPORARY_ERRORS.has(error)) {
+      throw new BiscuitError('UPSTREAM', `The Slack token refresh failed for now (${error}).`)
+    }
     throw new BiscuitError('NEEDS_REAUTH', `Slack refused the token refresh (${error}).`)
   }
   // A user token can come back under `authed_user`, as in the first exchange.

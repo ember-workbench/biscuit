@@ -69,3 +69,27 @@ describe('a time that no date can hold', () => {
     expect(read?.body).toMatchObject({ oldest: '0' })
   })
 })
+
+describe('a token refresh that fails for a time', () => {
+  it.each([
+    ['ratelimited', { ok: false, error: 'ratelimited' }],
+    ['internal_error', { ok: false, error: 'internal_error' }],
+    ['service_unavailable', { ok: false, error: 'service_unavailable' }],
+    ['an answer that is not JSON', reply('<html>Down</html>', { status: 200 })],
+  ])('keeps the connection: %s', async (_name, answer) => {
+    const h = await harness(connector, {
+      connection: { account: TEAM, kind: 'install', meta: { authIndex: 0 } },
+      credentials: {
+        accessToken: FAKE_ACCESS_TOKEN,
+        refreshToken: FAKE_REFRESH_TOKEN,
+        expiresAt: new Date(NOW.getTime() - 1000).toISOString(),
+      },
+      routes: service => service.on('POST', '/api/oauth.v2.access', () => answer),
+      now,
+    })
+    const error = await caught(() => h.run('slack.auth.test', {}))
+    expect(isBiscuitError(error, 'UPSTREAM')).toBe(true)
+    const { status } = await h.biscuit.connections.get(h.caller, h.connection.id)
+    expect(status).not.toBe('needs-reauth')
+  })
+})
