@@ -1,5 +1,5 @@
 // Checks of the shapes that a connector gives the runtime: records and changes.
-import { isArray, isBoolean, isPlainObject, isString } from '@sindresorhus/is'
+import { isArray, isBoolean, isFunction, isPlainObject, isString } from '@sindresorhus/is'
 import type { Connector, SharedType } from '@biscuit-ts/core'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/
@@ -42,16 +42,18 @@ function isJson(value: unknown): boolean {
     const text = JSON.stringify(value)
     if (text === undefined) return false
     // A value that changes in JSON (a Date, `undefined` in a list) is not plain JSON.
-    return JSON.stringify(JSON.parse(text)) === text && !hasUndefined(value)
+    return JSON.stringify(JSON.parse(text)) === text && !changesInJson(value)
   } catch {
     return false
   }
 }
 
-function hasUndefined(value: unknown): boolean {
-  if (isArray(value)) return value.some(item => item === undefined || hasUndefined(item))
-  if (isPlainObject(value)) return Object.values(value).some(hasUndefined)
-  return value instanceof Date
+/** `true` for a value that JSON drops or writes as another value. A key with no value is good. */
+function changesInJson(value: unknown): boolean {
+  if (isArray(value)) return value.some(item => item === undefined || changesInJson(item))
+  if (isPlainObject(value)) return Object.values(value).some(changesInJson)
+  if (value instanceof Date || value instanceof Map || value instanceof Set) return true
+  return isFunction(value) || (typeof value === 'number' && !Number.isFinite(value))
 }
 
 function sharedProblems(shared: unknown): string[] {

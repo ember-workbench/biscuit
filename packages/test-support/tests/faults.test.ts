@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { fakeService, holdsSecret } from '../src/index.js'
+import { fakeService, holdsSecret, recordProblems } from '../src/index.js'
 
 const BASE = 'https://api.widgets.test/v1'
+const connector = { id: 'widgets', types: [{ name: 'item' }] }
+const data = (value: unknown) =>
+  recordProblems({ connector: 'widgets', type: 'item', id: '1', data: value }, connector)
 
 describe('holdsSecret', () => {
   const pem = '-----BEGIN KEY-----\nabc"def\\ghi\n-----END KEY-----'
@@ -20,5 +23,20 @@ describe('holdsSecret', () => {
       body: JSON.stringify({ key: pem }),
     })
     expect(service.authLeaks([pem])).toHaveLength(1)
+  })
+})
+
+describe('recordProblems: data that JSON changes', () => {
+  it.each([
+    ['NaN', { score: Number.NaN }],
+    ['Infinity', [Number.POSITIVE_INFINITY]],
+    ['a Map', { tags: new Map([['a', 1]]) }],
+    ['a function', { run: () => 1 }],
+  ])('refuses %s', (_name, value) => {
+    expect(data(value)).toEqual(['`data` must be plain JSON'])
+  })
+
+  it('accepts plain JSON, and a key with no value', () => {
+    expect(data({ a: [1, null, 'x', { b: false }], c: undefined })).toEqual([])
   })
 })
