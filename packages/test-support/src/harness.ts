@@ -20,6 +20,7 @@ import {
   type Store,
   type SyncContext,
   type SyncPage,
+  type SyncResource,
   type WebhookRequest,
   type WebhookResponse,
 } from '@biscuit-ts/core'
@@ -143,28 +144,33 @@ function baseUrlOf(connector: Connector, connection: Connection | undefined): st
   return connector.baseUrl(connection)
 }
 
-/** Makes the harness. It is ready when the promise resolves. */
-export async function harness(
-  connector: Connector,
-  options: HarnessOptions = {},
-): Promise<Harness> {
-  const tenant = options.tenant ?? 'tenant-1'
-  const userId = options.userId ?? 'user-1'
-  const store = options.store ?? memoryStore(options.now ? { now: options.now } : {})
-  const secrets = { ...DEFAULT_SECRETS, ...options.secrets }
-  const firstKind = connector.auth[0]?.kind ?? 'install'
+interface Owner {
+  readonly tenant: string
+  readonly userId: string
+}
 
-  const specs: HarnessConnection[] = [
-    ...(options.connection === false
-      ? []
-      : [
-          {
-            ...(options.connection ? { connection: options.connection } : {}),
-            ...(options.credentials ? { credentials: options.credentials } : {}),
-          },
-        ]),
-    ...(options.connections ?? []),
-  ]
+function ownerOf({ tenant, userId }: HarnessOptions): Owner {
+  return { tenant: tenant ?? 'tenant-1', userId: userId ?? 'user-1' }
+}
+
+/** The connections to make: the first one, when the options do not refuse it, and the others. */
+function wantedConnections(options: HarnessOptions): HarnessConnection[] {
+  const others = options.connections ?? []
+  if (options.connection === false) return [...others]
+  const first = {
+    ...(options.connection ? { connection: options.connection } : {}),
+    ...(options.credentials ? { credentials: options.credentials } : {}),
+  }
+  return [first, ...others]
+}
+
+async function connectAll(
+  store: Store,
+  connector: Connector,
+  { tenant, userId }: Owner,
+  specs: readonly HarnessConnection[],
+): Promise<Connection[]> {
+  const firstKind = connector.auth[0]?.kind ?? 'install'
   const connections: Connection[] = []
   for (const [index, spec] of specs.entries()) {
     const kind = spec.connection?.kind ?? firstKind
@@ -187,16 +193,37 @@ export async function harness(
     )
   }
 
-  const service =
-    options.service ??
-    fakeService({
-      ...options.serviceOptions,
-      baseUrl: options.serviceOptions?.baseUrl ?? baseUrlOf(connector, connections[0]),
-    })
-  options.routes?.(service)
+  return connections
+}
 
-  const policy = options.policy === null ? undefined : (options.policy ?? allowAll())
-  const biscuit = createBiscuit({
+function newService(
+  connector: Connector,
+  { serviceOptions }: HarnessOptions,
+  connection: Connection | undefined,
+): FakeService {
+  const baseUrl = serviceOptions?.baseUrl ?? baseUrlOf(connector, connection)
+  return fakeService({ ...serviceOptions, baseUrl })
+}
+
+function resourceOf({ id, sync }: Connector, name: string): SyncResource {
+  const resource = sync?.find(candidate => candidate.name === name)
+  if (resource) return resource
+  throw new Error(`harness: connector ${id} has no sync resource "${name}".`)
+}
+
+/** `null` in the options means no policy. */
+function policyOf({ policy = allowAll() }: HarnessOptions): Policy | undefined {
+  return policy ?? undefined
+}
+
+/** The runtime of the test. */
+function runtimeOf(
+  connector: Connector,
+  options: HarnessOptions,
+  { store, service, secrets }: Pick<Harness, 'store' | 'service' | 'secrets'>,
+): Biscuit {
+  const policy = policyOf(options)
+  return createBiscuit({
     // A retry of the runtime does not wait, unless the test asks for it.
     http: { sleep: async () => undefined, ...options.http },
     connectors: [connector, ...(options.otherConnectors ?? [])],
@@ -209,8 +236,53 @@ export async function harness(
     ...(options.now ? { now: options.now } : {}),
     ...(options.mode ? { mode: options.mode } : {}),
   })
+}
+
+/** Pulls a resource page by page. */
+async function pull(
+  resource: SyncResource,
+  context: SyncContext,
+  { cursor: start, maxPages = 200 }: SyncOptions,
+  each: (page: SyncPage) => Promise<void>,
+): Promise<SyncRun> {
+  const pages: SyncPage[] = []
+  const cursors: (string | undefined)[] = []
+  let cursor = start
+  let done = false
+  while (!done && pages.length < maxPages) {
+    const page = await resource.pull(context, cursor)
+    pages.push(page)
+    cursors.push(page.cursor)
+    await each(page)
+    done = page.done === true
+    cursor = page.cursor ?? cursor
+  }
+  const changes = pages.flatMap(page => page.changes)
+  return {
+    pages,
+    cursors,
+    changes,
+    records: changes.flatMap(change => (change.op === 'upsert' ? [change.record] : [])),
+    done,
+  }
+}
+
+/** Makes the harness. It is ready when the promise resolves. */
+export async function harness(
+  connector: Connector,
+  options: HarnessOptions = {},
+): Promise<Harness> {
+  const caller = ownerOf(options)
+  const clock = options.now ? { now: options.now } : {}
+  const store = options.store ?? memoryStore(clock)
+  const secrets = { ...DEFAULT_SECRETS, ...options.secrets }
+  const connections = await connectAll(store, connector, caller, wantedConnections(options))
+
+  const service = options.service ?? newService(connector, options, connections[0])
+  options.routes?.(service)
+
+  const biscuit = runtimeOf(connector, options, { store, service, secrets })
   const defined = biscuit.connectors.get(connector.id) ?? connector
-  const caller: Caller = { tenant, userId }
 
   function first(): Connection {
     const connection = connections[0]
@@ -218,21 +290,18 @@ export async function harness(
     return connection
   }
 
-  function context(connection: Connection = first()): SyncContext {
-    const base = biscuit.context(connection)
-    return {
-      ...base,
-      http: createHttpClient({
-        connector: defined,
-        connection,
-        credentials: () => biscuit.connections.credentials(connection),
-        fetch: service.fetch,
-        sleep: async () => undefined,
-        ...options.http,
-        ...(options.now ? { now: options.now } : {}),
-      }),
-    }
-  }
+  const context = (connection: Connection = first()): SyncContext => ({
+    ...biscuit.context(connection),
+    http: createHttpClient({
+      connector: defined,
+      connection,
+      credentials: () => biscuit.connections.credentials(connection),
+      fetch: service.fetch,
+      sleep: async () => undefined,
+      ...options.http,
+      ...clock,
+    }),
+  })
 
   async function runResult<O>(
     name: string,
@@ -265,33 +334,11 @@ export async function harness(
       return result.output
     },
     async sync(resourceName, syncOptions = {}) {
-      const resource = defined.sync?.find(candidate => candidate.name === resourceName)
-      if (!resource) {
-        throw new Error(`harness: connector ${defined.id} has no sync resource "${resourceName}".`)
-      }
+      const resource = resourceOf(defined, resourceName)
       const connection = syncOptions.connection ?? first()
-      const syncContext = context(connection)
-      const maxPages = syncOptions.maxPages ?? 200
-      const pages: SyncPage[] = []
-      const cursors: (string | undefined)[] = []
-      let cursor = syncOptions.cursor
-      let done = false
-      while (!done && pages.length < maxPages) {
-        const page = await resource.pull(syncContext, cursor)
-        pages.push(page)
-        cursors.push(page.cursor)
+      return pull(resource, context(connection), syncOptions, async page => {
         if (syncOptions.apply !== false) await biscuit.apply(connection, page.changes)
-        done = page.done === true
-        cursor = page.cursor ?? cursor
-      }
-      const changes = pages.flatMap(page => page.changes)
-      return {
-        pages,
-        cursors,
-        changes,
-        records: changes.flatMap(change => (change.op === 'upsert' ? [change.record] : [])),
-        done,
-      }
+      })
     },
     deliver(request) {
       const webhook: WebhookRequest = {

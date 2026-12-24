@@ -62,9 +62,8 @@ export function fixture<T>(
   return new Fixture(init.name ?? 'inline', { source, body, ...init })
 }
 
-function parseFixture(name: string, value: unknown): Fixture {
-  if (!isPlainObject(value)) throw new Error(`Fixture ${name}: the file must hold an object.`)
-  const { source } = value
+/** Throws when the source of the payload is not known. */
+function checkSource(name: string, source: unknown): void {
   if (!isPlainObject(source) || !isString(source.kind) || !KINDS.has(source.kind)) {
     throw new Error(
       `Fixture ${name}: "source.kind" must be recorded, schema-example, vendor-sdk or hand-made.`,
@@ -73,6 +72,11 @@ function parseFixture(name: string, value: unknown): Fixture {
   if (source.kind !== 'hand-made' && (!isString(source.from) || source.from.trim() === '')) {
     throw new Error(`Fixture ${name}: a ${source.kind} fixture needs "source.from".`)
   }
+}
+
+function parseFixture(name: string, value: unknown): Fixture {
+  if (!isPlainObject(value)) throw new Error(`Fixture ${name}: the file must hold an object.`)
+  checkSource(name, value.source)
   if (!('body' in value)) throw new Error(`Fixture ${name}: "body" is missing.`)
   if (value.status !== undefined && !Number.isInteger(value.status)) {
     throw new Error(`Fixture ${name}: "status" must be a number.`)
