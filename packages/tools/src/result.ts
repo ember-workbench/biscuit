@@ -49,7 +49,8 @@ export function byteLength(text: string): number {
  * (`token`, `access_token`, `client_secret`, `password`, …).
  */
 export function sanitizeOutput(value: unknown, redact = true): unknown {
-  const seen = new WeakSet<object>()
+  // The objects around the current one. One object can be in two places with no circle.
+  const parents = new Set<object>()
   const walk = (item: unknown): unknown => {
     if (item === undefined || is.function(item) || is.symbol(item)) return null
     if (is.bigint(item)) return item.toString()
@@ -58,9 +59,13 @@ export function sanitizeOutput(value: unknown, redact = true): unknown {
       return `[binary data, ${item.byteLength} bytes]`
     }
     if (item instanceof Date) return item.toISOString()
-    if (seen.has(item)) return '[circular]'
-    seen.add(item)
-    if (is.array(item)) return item.map(walk)
+    if (parents.has(item)) return '[circular]'
+    parents.add(item)
+    const out = is.array(item) ? item.map(walk) : walkFields(item)
+    parents.delete(item)
+    return out
+  }
+  const walkFields = (item: object): Record<string, unknown> => {
     const out: Record<string, unknown> = {}
     for (const [key, entry] of Object.entries(item)) {
       if (entry === undefined) continue
