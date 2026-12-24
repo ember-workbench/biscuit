@@ -133,10 +133,14 @@ export function liveMirror(
     for (const room of rooms) {
       for (const resource of resources) enqueue(room, { op: 'upsert', resource })
     }
-    // A record that moved to another scope leaves its old rooms.
+    // A record that moved to another scope leaves its old rooms. A resource that the mapping
+    // does not make any more leaves each room.
+    const kept = new Set(refs.map(resourceKey))
     for (const room of before?.rooms ?? []) {
-      if (rooms.includes(room)) continue
-      for (const ref of before?.refs ?? []) enqueue(room, { op: 'delete', ref })
+      for (const ref of before?.refs ?? []) {
+        if (rooms.includes(room) && kept.has(resourceKey(ref))) continue
+        enqueue(room, { op: 'delete', ref })
+      }
     }
     remember(key, rooms, refs)
     const seenKey = JSON.stringify([tenant, record.connector])
