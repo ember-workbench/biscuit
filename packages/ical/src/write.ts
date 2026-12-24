@@ -41,56 +41,73 @@ const attendeeLine = (attendee: EventAttendee): string =>
     ...(attendee.role === undefined ? [] : [ROLES[attendee.role]]),
   ])
 
-function eventLines(event: CalendarEvent, stamp: string): string[] {
-  if (event.uid === undefined || event.uid === '')
-    throw new ICalError('An event needs a `uid` to be in an iCalendar text.')
-  // The zone that the local times are in. A time with no zone name, or in UTC, is written with `Z`.
-  const zone =
-    event.timeZone !== undefined && event.timeZone !== 'UTC' && isZone(event.timeZone)
-      ? event.timeZone
-      : undefined
-  /** The parameters and the value of one time, as `;TZID=…:20260309T090000`. */
-  const value = (text: string): [params: string, value: string] => {
+/** The parameters and the value of one time, as `;TZID=…:20260309T090000`. */
+type TimeValue = (text: string) => [params: string, value: string]
+
+/** The zone that the local times are in. A time with no zone name, or in UTC, is written with `Z`. */
+const localZone = ({ timeZone }: CalendarEvent): string | undefined =>
+  timeZone !== undefined && timeZone !== 'UTC' && isZone(timeZone) ? timeZone : undefined
+
+const timeValue =
+  (zone: string | undefined): TimeValue =>
+  text => {
     const form = formOf(text)
     const number = numberOf(text)
     const iso = new Date(form === 'time' && zone ? toWall(zone, number) : number).toISOString()
     if (form === 'date') return [';VALUE=DATE', compact(iso.slice(0, 10))]
-    if (form === 'floating') return ['', compact(iso.slice(0, 19))]
-    return zone
-      ? [`;TZID=${zone}`, compact(iso.slice(0, 19))]
-      : ['', `${compact(iso.slice(0, 19))}Z`]
+    const local = compact(iso.slice(0, 19))
+    if (form === 'floating') return ['', local]
+    return zone ? [`;TZID=${zone}`, local] : ['', `${local}Z`]
   }
-  const time = (name: string, text: string): string => `${name}${value(text).join(':')}`
-  /** One line for each set of parameters: a line has one VALUE and one TZID for all its values. */
-  const times = (name: string, list: readonly string[] = []): string[] => {
-    const byParams = new Map<string, string[]>()
-    for (const [params, item] of list.map(value))
-      byParams.set(params, [...(byParams.get(params) ?? []), item])
-    return [...byParams].map(([params, items]) => `${name}${params}:${items.join(',')}`)
-  }
-  const text = (name: string, content: string | undefined): string[] =>
-    content === undefined ? [] : [`${name}:${escapeText(content)}`]
 
+/** The start, the end and the occurrence id. */
+function timesOf(event: CalendarEvent, value: TimeValue): string[] {
+  const line = (name: string, text: string): string => `${name}${value(text).join(':')}`
+  return [
+    line('DTSTART', event.start),
+    line('DTEND', event.end),
+    ...(event.occurrenceId === undefined ? [] : [line('RECURRENCE-ID', event.occurrenceId)]),
+  ]
+}
+
+/** One line for each set of parameters: a line has one VALUE and one TZID for all its values. */
+function timeLines(name: string, list: readonly string[] = [], value: TimeValue): string[] {
+  const byParams = new Map<string, string[]>()
+  for (const [params, item] of list.map(value))
+    byParams.set(params, [...(byParams.get(params) ?? []), item])
+  return [...byParams].map(([params, items]) => `${name}${params}:${items.join(',')}`)
+}
+
+const textLine = (name: string, content: string | undefined): string[] =>
+  content === undefined ? [] : [`${name}:${escapeText(content)}`]
+
+const plainLine = (name: string, content: string | undefined): string[] =>
+  content === undefined ? [] : [`${name}:${oneLine(content)}`]
+
+const recurrenceLines = (event: CalendarEvent, value: TimeValue): string[] => [
+  ...plainLine('RRULE', event.recurrence?.rule),
+  ...timeLines('RDATE', event.recurrence?.dates, value),
+  ...timeLines('EXDATE', event.recurrence?.exceptions, value),
+]
+
+function eventLines(event: CalendarEvent, stamp: string): string[] {
+  if (event.uid === undefined || event.uid === '')
+    throw new ICalError('An event needs a `uid` to be in an iCalendar text.')
+  const value = timeValue(localZone(event))
   return [
     'BEGIN:VEVENT',
     `UID:${escapeText(event.uid)}`,
     `DTSTAMP:${stamp}`,
-    time('DTSTART', event.start),
-    time('DTEND', event.end),
-    ...(event.occurrenceId === undefined ? [] : [time('RECURRENCE-ID', event.occurrenceId)]),
-    ...text('SUMMARY', event.title),
-    ...text('DESCRIPTION', event.description),
-    ...text('LOCATION', event.location),
+    ...timesOf(event, value),
+    ...textLine('SUMMARY', event.title),
+    ...textLine('DESCRIPTION', event.description),
+    ...textLine('LOCATION', event.location),
     `STATUS:${event.status.toUpperCase()}`,
     `TRANSP:${event.transparency === 'free' ? 'TRANSPARENT' : 'OPAQUE'}`,
-    ...(event.recurrence?.rule === undefined ? [] : [`RRULE:${oneLine(event.recurrence.rule)}`]),
-    ...times('RDATE', event.recurrence?.dates),
-    ...times('EXDATE', event.recurrence?.exceptions),
+    ...recurrenceLines(event, value),
     ...(event.organizer ? [partyLine('ORGANIZER', event.organizer)] : []),
     ...(event.attendees ?? []).map(attendeeLine),
-    ...(event.meetingUrl === undefined
-      ? []
-      : [`CONFERENCE;VALUE=URI:${oneLine(event.meetingUrl)}`]),
+    ...plainLine('CONFERENCE;VALUE=URI', event.meetingUrl),
     'END:VEVENT',
   ]
 }

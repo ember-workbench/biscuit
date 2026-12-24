@@ -27,6 +27,30 @@ export function unfold(text: string): string[] {
 // RFC 6868: `^n` is a line end, `^'` is a double quote and `^^` is a caret.
 const CARET: Readonly<Record<string, string>> = { n: '\n', "'": '"', '^': '^' }
 
+/** One value of a parameter, from `at`, and the position after it. */
+function readValue(line: string, at: number): { value: string; end: number } {
+  // A value in double quotes can hold `:`, `;` and `,`.
+  const quoted = line[at] === '"'
+  const end = quoted ? line.indexOf('"', at + 1) : line.slice(at).search(/[;:,]/) + at
+  if (end < at) throw new ICalError(`A parameter of the line "${line}" has no end.`)
+  return quoted
+    ? { value: line.slice(at + 1, end), end: end + 1 }
+    : { value: line.slice(at, end), end }
+}
+
+/** The values of a parameter, from its `=`. A comma is between two values. */
+function readValues(line: string, equals: number): { value: string; end: number } {
+  const values: string[] = []
+  let at = equals
+  do {
+    const read = readValue(line, at + 1)
+    values.push(read.value)
+    at = read.end
+  } while (line[at] === ',')
+  const value = values.join(',').replace(/\^([n'^])/g, (_all, code: string) => CARET[code]!)
+  return { value, end: at }
+}
+
 export function parseLine(line: string): Line {
   const nameEnd = line.search(/[;:]/)
   if (nameEnd < 1) throw new ICalError(`The line "${line}" has no name or no value.`)
@@ -35,19 +59,9 @@ export function parseLine(line: string): Line {
   while (line[at] === ';') {
     const equals = line.indexOf('=', at)
     if (equals < 0) throw new ICalError(`A parameter of the line "${line}" has no value.`)
-    const name = line.slice(at + 1, equals).toUpperCase()
-    const values: string[] = []
-    at = equals
-    do {
-      at += 1
-      // A value in double quotes can hold `:`, `;` and `,`.
-      const end = line[at] === '"' ? line.indexOf('"', at + 1) : line.slice(at).search(/[;:,]/) + at
-      if (end < at) throw new ICalError(`A parameter of the line "${line}" has no end.`)
-      const quoted = line[at] === '"'
-      values.push(line.slice(quoted ? at + 1 : at, end))
-      at = quoted ? end + 1 : end
-    } while (line[at] === ',')
-    params[name] = values.join(',').replace(/\^([n'^])/g, (_all, code: string) => CARET[code]!)
+    const { value, end } = readValues(line, equals)
+    params[line.slice(at + 1, equals).toUpperCase()] = value
+    at = end
   }
   if (line[at] !== ':') throw new ICalError(`The line "${line}" has no value.`)
   return { name: line.slice(0, nameEnd).toUpperCase(), params, value: line.slice(at + 1) }
