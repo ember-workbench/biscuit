@@ -77,7 +77,7 @@ def test_the_secret_needs_32_bytes_and_is_not_repeated() -> None:
     assert "short-secret" not in str(caught.value)
     with pytest.raises(ConfigurationError):
         Token(None)  # type: ignore[arg-type]
-    for ttl in (0, -1, True, "60"):
+    for ttl in (0, -1, True, "60", float("nan"), float("inf")):
         with pytest.raises(ConfigurationError):
             Token(BISCUIT_TEST_SECRET, ttl=ttl)  # type: ignore[arg-type]
     assert Token(BISCUIT_TEST_SECRET.encode()).sign(tenant="a", now=NOW) == Token(

@@ -53,7 +53,7 @@ class Token:
         key = secret.encode("utf-8") if isinstance(secret, str) else secret
         if not isinstance(key, bytes) or len(key) < MIN_SECRET_BYTES:
             raise ConfigurationError(f"The Biscuit secret needs {MIN_SECRET_BYTES} bytes or more.")
-        if isinstance(ttl, bool) or not isinstance(ttl, int | float) or ttl <= 0:
+        if isinstance(ttl, bool) or not isinstance(ttl, int | float) or not 0 < ttl < math.inf:
             raise ConfigurationError("The token lifetime must be a positive number.")
         self._secret = key
         self.audience = audience
