@@ -217,7 +217,7 @@ function messagesResource(now: () => Date): SyncResource {
     // the backfill: it goes back `backfillDays` days and no further.
     const oldest = isString(raw.since)
       ? raw.since
-      : String(seconds() - Math.round(backfillDays(context) * 86_400))
+      : String(Math.max(0, seconds() - Math.round(backfillDays(context) * 86_400)))
     return { v: 1, oldest, started: seconds(), queue: [] }
   }
 

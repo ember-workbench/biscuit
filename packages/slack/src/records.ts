@@ -8,6 +8,7 @@ import type {
 } from '@biscuit-ts/core'
 import { isArray, isBoolean, isNumber, isPlainObject, isString } from '@sindresorhus/is'
 import { permalink } from './endpoints.js'
+import { isoAt } from './time.js'
 
 type Native = Readonly<Record<string, unknown>>
 
@@ -40,8 +41,7 @@ export function workspaceOf(connection: Pick<Connection, 'meta' | 'account'>): W
 export function tsToIso(ts: unknown): string | undefined {
   const seconds = Number(ts)
   if (!(isString(ts) || isNumber(ts)) || ts === '' || !Number.isFinite(seconds)) return undefined
-  const date = new Date(seconds * 1000)
-  return Number.isNaN(date.getTime()) ? undefined : date.toISOString()
+  return isoAt(seconds * 1000)
 }
 
 /** The record id of a message: the channel id, a colon, the `ts`. A `ts` is unique in a channel only. */
@@ -184,7 +184,8 @@ export function userRecord(user: Native, workspace: Workspace = {}): MirrorRecor
   const email = pick(profile['email'])
   const avatarUrl = pick(profile['image_192'], profile['image_72'], profile['image_48'])
   const scope = pick(user['team_id'], workspace.teamId)
-  const updated = isNumber(user['updated']) && user['updated'] > 0 ? user['updated'] : undefined
+  const updatedAt =
+    isNumber(user['updated']) && user['updated'] > 0 ? isoAt(user['updated'] * 1000) : undefined
   const title = pick(profile['title'])
   return {
     connector: CONNECTOR,
@@ -196,7 +197,7 @@ export function userRecord(user: Native, workspace: Workspace = {}): MirrorRecor
       : {}),
     title: name,
     text: [name, handle, title].filter(Boolean).join('\n'),
-    ...(updated ? { updatedAt: new Date(updated * 1000).toISOString() } : {}),
+    ...(updatedAt ? { updatedAt } : {}),
     ...(scope ? { scope } : {}),
     shared: {
       type: 'person',
@@ -230,6 +231,7 @@ export function channelRecord(
   const updated = isNumber(channel['updated']) && channel['updated'] > 0 ? channel['updated'] : 0
   const created = isNumber(channel['created']) && channel['created'] > 0 ? channel['created'] : 0
   const time = updated > 0 ? updated : created * 1000
+  const updatedAt = time > 0 ? isoAt(time) : undefined
   return {
     connector: CONNECTOR,
     type: 'channel',
@@ -240,7 +242,7 @@ export function channelRecord(
       : {}),
     title,
     text: [title, part('topic'), part('purpose')].filter(Boolean).join('\n'),
-    ...(time > 0 ? { updatedAt: new Date(time).toISOString() } : {}),
+    ...(updatedAt ? { updatedAt } : {}),
     scope: id,
   }
 }

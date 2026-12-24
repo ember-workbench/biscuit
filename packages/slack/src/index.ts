@@ -8,6 +8,7 @@ import { API_ORIGIN } from './endpoints.js'
 import { references } from './references.js'
 import { types } from './records.js'
 import { slackSync } from './sync.js'
+import { isoAt } from './time.js'
 import { slackWebhooks } from './webhooks.js'
 
 export interface SlackOptions extends SlackAuthOptions {
@@ -27,13 +28,9 @@ export function slackRateLimit(
   now: () => Date = () => new Date(),
 ): RateLimit | undefined {
   if (response.status !== 429) return undefined
-  const seconds = Number(response.headers.get('retry-after'))
-  return {
-    remaining: 0,
-    ...(Number.isFinite(seconds) && seconds >= 0 && response.headers.has('retry-after')
-      ? { resetAt: new Date(now().getTime() + seconds * 1000).toISOString() }
-      : {}),
-  }
+  const seconds = Number(response.headers.get('retry-after') ?? NaN)
+  const resetAt = seconds >= 0 ? isoAt(now().getTime() + seconds * 1000) : undefined
+  return { remaining: 0, ...(resetAt ? { resetAt } : {}) }
 }
 
 /** Makes the Slack connector. `slack` and `slackAdmin` are the two ready-made ones. */

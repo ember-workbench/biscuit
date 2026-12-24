@@ -15,6 +15,7 @@ import {
   isString,
 } from '@sindresorhus/is'
 import { API_PATH, RATE_LIMIT_ERRORS, REAUTH_ERRORS } from './endpoints.js'
+import { isoAt } from './time.js'
 
 /** A Slack error code is a short word. Anything else is cut, so no value of a caller leaks. */
 function errorCode(value: unknown): string {
@@ -65,12 +66,8 @@ export function checkSlackResponse<T = unknown>(
   if (RATE_LIMIT_ERRORS.has(code)) {
     const seconds = Number(response.headers.get('retry-after'))
     const wait = Number.isFinite(seconds) && seconds > 0 ? seconds : undefined
-    details['rateLimit'] = {
-      remaining: 0,
-      ...(wait === undefined
-        ? {}
-        : { resetAt: new Date(now().getTime() + wait * 1000).toISOString() }),
-    }
+    const resetAt = wait === undefined ? undefined : isoAt(now().getTime() + wait * 1000)
+    details['rateLimit'] = { remaining: 0, ...(resetAt ? { resetAt } : {}) }
     if (wait !== undefined) details['retryAfterSeconds'] = wait
     throw new BiscuitError('RATE_LIMITED', `${name}: Slack rate limit (${code}).`, {
       status: response.status,

@@ -9,6 +9,7 @@ import {
   REAUTH_ERRORS,
   TOKEN_URL,
 } from './endpoints.js'
+import { isoAt } from './time.js'
 
 type Token = Readonly<Record<string, unknown>>
 
@@ -27,9 +28,8 @@ function scopeList(value: unknown): string[] | undefined {
 
 function expiry(seconds: unknown, now: Date): { expiresAt?: string } {
   const value = Number(seconds)
-  return Number.isFinite(value) && value > 0
-    ? { expiresAt: new Date(now.getTime() + value * 1000).toISOString() }
-    : {}
+  const expiresAt = value > 0 ? isoAt(now.getTime() + value * 1000) : undefined
+  return expiresAt ? { expiresAt } : {}
 }
 
 function assertOk(token: Token, what: string): void {
