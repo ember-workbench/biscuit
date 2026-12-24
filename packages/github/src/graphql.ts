@@ -1,5 +1,12 @@
 import { isArray, isPlainObject, isString } from '@sindresorhus/is'
-import { BiscuitError, defineAction, type Action, type JsonSchema } from '@biscuit-ts/core'
+import {
+  BiscuitError,
+  defineAction,
+  type Action,
+  type HttpResponse,
+  type Json,
+  type JsonSchema,
+} from '@biscuit-ts/core'
 import { Kind, parse, type DocumentNode } from 'graphql'
 import { hostsFor } from './hosts.js'
 import { githubRateLimit } from './rate-limit.js'
@@ -48,6 +55,53 @@ export function operationTypes(document: DocumentNode): Set<string> {
   return types
 }
 
+/** What stops a document before the request. `undefined`: nothing. */
+function documentProblem(
+  types: Set<string>,
+  check: (types: Set<string>) => string | undefined,
+): string | undefined {
+  if (types.size === 0) return 'the document has no operation.'
+  if (types.has('subscription')) return 'a subscription cannot run over HTTP.'
+  return check(types)
+}
+
+function requestBody(value: GraphqlInput): Json {
+  return {
+    query: value.query,
+    ...(value.variables === undefined ? {} : { variables: value.variables as Json }),
+    ...(value.operationName === undefined ? {} : { operationName: value.operationName }),
+  }
+}
+
+/** One error of an answer, with only the parts that a caller can use. */
+function graphqlError(error: unknown): { message: string; type?: string; path?: string } {
+  const item = isPlainObject(error) ? error : {}
+  return {
+    message: isString(item['message']) ? item['message'] : 'Unknown error',
+    ...(isString(item['type']) ? { type: item['type'] } : {}),
+    ...(isArray(item['path']) ? { path: item['path'].join('.') } : {}),
+  }
+}
+
+/** The `data` of an answer. An answer with errors throws. */
+function dataOf(name: string, response: HttpResponse): unknown {
+  const payload = isPlainObject(response.data) ? response.data : {}
+  const errors: unknown[] = isArray(payload['errors']) ? payload['errors'] : []
+  if (errors.length === 0) return payload['data']
+  const list = errors.slice(0, 10).map(graphqlError)
+  // GitHub reports a used-up limit with HTTP 200 here, so the client does not see it.
+  const limited = list.some(item => item.type === 'RATE_LIMITED')
+  const rateLimit = limited ? githubRateLimit(response) : undefined
+  throw new BiscuitError(
+    limited ? 'RATE_LIMITED' : 'UPSTREAM',
+    `${name}: GraphQL error: ${list[0]!.message}`,
+    {
+      status: response.status,
+      details: { errors: list, ...(rateLimit ? { rateLimit: { ...rateLimit } } : {}) },
+    },
+  )
+}
+
 function graphqlAction(
   meta: Pick<Action, 'name' | 'title' | 'description' | 'risk'>,
   check: (types: Set<string>) => string | undefined,
@@ -60,48 +114,15 @@ function graphqlAction(
     generated: false,
     async run(context, value) {
       const types = operationTypes(parseDocument(meta.name, value?.query))
-      const problem =
-        types.size === 0
-          ? 'the document has no operation.'
-          : types.has('subscription')
-            ? 'a subscription cannot run over HTTP.'
-            : check(types)
+      const problem = documentProblem(types, check)
       if (problem) throw new BiscuitError('INVALID_INPUT', `${meta.name}: ${problem}`)
-      const { graphql } = hostsFor(baseUrl, context.settings, context.connection)
-      const response = await context.http.request<{ data?: unknown; errors?: unknown }>({
+      const response = await context.http.request({
         method: 'POST',
-        url: graphql,
-        json: {
-          query: value.query,
-          ...(value.variables === undefined ? {} : { variables: value.variables }),
-          ...(value.operationName === undefined ? {} : { operationName: value.operationName }),
-        },
+        url: hostsFor(baseUrl, context.settings, context.connection).graphql,
+        json: requestBody(value),
         ...(context.signal ? { signal: context.signal } : {}),
       })
-      const payload = isPlainObject(response.data) ? response.data : {}
-      const errors: unknown[] = isArray(payload['errors']) ? payload['errors'] : []
-      if (errors.length > 0) {
-        const list = errors.slice(0, 10).map(error => {
-          const item = isPlainObject(error) ? error : {}
-          return {
-            message: isString(item['message']) ? item['message'] : 'Unknown error',
-            ...(isString(item['type']) ? { type: item['type'] } : {}),
-            ...(isArray(item['path']) ? { path: item['path'].join('.') } : {}),
-          }
-        })
-        // GitHub reports a used-up limit with HTTP 200 here, so the client does not see it.
-        const limited = list.some(item => item.type === 'RATE_LIMITED')
-        const rateLimit = limited ? githubRateLimit(response) : undefined
-        throw new BiscuitError(
-          limited ? 'RATE_LIMITED' : 'UPSTREAM',
-          `${meta.name}: GraphQL error: ${list[0]!.message}`,
-          {
-            status: response.status,
-            details: { errors: list, ...(rateLimit ? { rateLimit: { ...rateLimit } } : {}) },
-          },
-        )
-      }
-      return payload['data']
+      return dataOf(meta.name, response)
     },
   })
 }
