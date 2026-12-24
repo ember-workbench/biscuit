@@ -25,13 +25,13 @@ export function pageIdOfUrl(text: string): string | undefined {
   } catch {
     return undefined
   }
-  const peek = url.searchParams.get('p')
-  if (peek) {
-    const id = normalizeId(peek)
-    if (id) return id
-  }
+  return normalizeId(url.searchParams.get('p') ?? '') ?? pageIdOfPath(url.pathname)
+}
+
+/** The id at the end of the last part of a path. */
+function pageIdOfPath(pathname: string): string | undefined {
   const last =
-    url.pathname
+    pathname
       .split('/')
       .filter(part => part !== '')
       .at(-1) ?? ''

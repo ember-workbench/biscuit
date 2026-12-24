@@ -72,12 +72,25 @@ function pathId(name: string, key: string, value: unknown): string {
   return encodeURIComponent(value)
 }
 
-function uploadAction(
-  base: RestOperation,
-  idKey: string,
-  text: { title: string; description: string },
+/** The form with the file, and with each extra key that has a text. */
+function uploadForm(
+  name: string,
+  values: Readonly<Record<string, unknown>>,
   extraKeys: readonly string[],
-): Action {
+): FormData {
+  const { blob, filename } = fileBlob(name, values['file'])
+  const form = new FormData()
+  if (filename === undefined) form.append('file', blob)
+  else form.append('file', blob, filename)
+  for (const key of extraKeys) {
+    const value = values[key]
+    if (isString(value)) form.append(key, value)
+  }
+  return form
+}
+
+function uploadAction(base: RestOperation, upload: Upload): Action {
+  const { idKey, title, description, extraKeys } = upload
   const properties: Record<string, JsonSchema> = {
     [idKey]: { type: 'string', description: 'The id in the path.' },
     file: FILE_INPUT,
@@ -86,8 +99,8 @@ function uploadAction(
   return defineAction({
     name: base.name,
     connector: base.connector,
-    title: text.title,
-    description: text.description,
+    title,
+    description,
     risk: base.risk,
     operation: base.operation,
     generated: false,
@@ -95,14 +108,7 @@ function uploadAction(
     input: { type: 'object', required: [idKey, 'file'], additionalProperties: false, properties },
     async run(context, input: unknown) {
       const values = isPlainObject(input) ? input : {}
-      const { blob, filename } = fileBlob(base.name, values['file'])
-      const form = new FormData()
-      if (filename === undefined) form.append('file', blob)
-      else form.append('file', blob, filename)
-      for (const key of extraKeys) {
-        const value = values[key]
-        if (isString(value)) form.append(key, value)
-      }
+      const form = uploadForm(base.name, values, extraKeys)
       const url = base.path.replace(`{${idKey}}`, pathId(base.name, idKey, values[idKey]))
       const response = await context.http.request({
         method: base.method,
@@ -156,50 +162,54 @@ function derivedAction(spec: DerivedAction, base: RestOperation): Action {
 
 // ───────────────────────────── All actions ─────────────────────────────
 
+interface Upload {
+  /** The path parameter with the id. */
+  readonly idKey: string
+  readonly title: string
+  readonly description: string
+  /** More keys of the form. */
+  readonly extraKeys: readonly string[]
+}
+
+/** The operations that take a file. */
+const UPLOADS: ReadonlyMap<string, Upload> = new Map([
+  [
+    'notion.fileUploads.send',
+    {
+      idKey: 'file_upload_id',
+      title: 'Send the bytes of a file upload',
+      description:
+        'Sends the content of a file to an upload that `notion.fileUploads.create` made. ' +
+        'Give the content as text, or as base64 with `encoding: base64`. For a ' +
+        'multi-part upload, send each part with its `part_number`, then call ' +
+        '`notion.fileUploads.complete`.',
+      extraKeys: ['part_number'],
+    },
+  ],
+  [
+    'notion.agentSkills.uploadSkill',
+    {
+      idKey: 'id',
+      title: 'Upload a skill',
+      description: `Uploads a skill file to a page of a Skills database. ${AVAILABILITY_NOTE}`,
+      extraKeys: [],
+    },
+  ],
+])
+
 function build(): Action[] {
   const rest = applyOverrides(operations.filter(operation => operation.kind === 'rest'))
   const byName = new Map(rest.map(operation => [operation.name, operation]))
-  const actions: Action[] = []
-  for (const operation of rest) {
-    if (operation.name === 'notion.fileUploads.send') {
-      actions.push(
-        uploadAction(
-          operation,
-          'file_upload_id',
-          {
-            title: 'Send the bytes of a file upload',
-            description:
-              'Sends the content of a file to an upload that `notion.fileUploads.create` made. ' +
-              'Give the content as text, or as base64 with `encoding: base64`. For a ' +
-              'multi-part upload, send each part with its `part_number`, then call ' +
-              '`notion.fileUploads.complete`.',
-          },
-          ['part_number'],
-        ),
-      )
-    } else if (operation.name === 'notion.agentSkills.uploadSkill') {
-      actions.push(
-        uploadAction(
-          operation,
-          'id',
-          {
-            title: 'Upload a skill',
-            description: `Uploads a skill file to a page of a Skills database. ${AVAILABILITY_NOTE}`,
-          },
-          [],
-        ),
-      )
-    } else {
-      actions.push(restAction(operation))
-    }
-  }
-  for (const spec of derived) {
+  const main = rest.map(operation => {
+    const upload = UPLOADS.get(operation.name)
+    return upload ? uploadAction(operation, upload) : restAction(operation)
+  })
+  const fixed = derived.map(spec => {
     const base = byName.get(spec.base)
-    if (!base)
-      throw new BiscuitError('CONFIG', `No generated action ${spec.base} for ${spec.name}.`)
-    actions.push(derivedAction(spec, base))
-  }
-  return actions.map(versioned)
+    if (base) return derivedAction(spec, base)
+    throw new BiscuitError('CONFIG', `No generated action ${spec.base} for ${spec.name}.`)
+  })
+  return [...main, ...fixed].map(versioned)
 }
 
 /** Each action of the connector: one for each SDK operation, plus the fixed-body actions. */

@@ -439,35 +439,50 @@ function withoutKeys(input: JsonSchema, keys: readonly string[]): JsonSchema {
   return { ...input, properties }
 }
 
+/** The reviewed text, else the generated one with the note of its group. */
+function texts(operation: RestOperation, review: Reviewed | undefined): Partial<RestOperation> {
+  if (review) return { title: review.title, description: review.description, generated: false }
+  const unverified = UNVERIFIED_GROUPS.includes(group(operation))
+  return { description: generatedDescription(operation, unverified) }
+}
+
+/** A write has no pages to follow, whatever its parameters are called. */
+function paginationOf(
+  review: Reviewed | undefined,
+  risk: Risk,
+  found: Pagination | undefined,
+): Pagination | undefined {
+  if (review?.pagination === null) return undefined
+  return review?.pagination ?? (risk === 'read' ? found : undefined)
+}
+
+/** The input and the parameters with no key that moves a record to the trash. */
+function withoutTrashKeys(operation: RestOperation): Partial<RestOperation> {
+  const strip = strippedKeys[operation.name]
+  if (!strip) return {}
+  const params = { ...operation.params }
+  for (const key of strip) delete params[key]
+  return { input: withoutKeys(operation.input, strip), params }
+}
+
 /**
  * Applies this file to the generated operations: drops the skipped ones, sets each risk, strips
  * the trash keys, marks the unverified groups and puts the reviewed text in place.
  */
 export function applyOverrides(operations: readonly RestOperation[]): RestOperation[] {
-  const out: RestOperation[] = []
-  for (const operation of operations) {
-    if (operation.operation !== undefined && operation.operation in skipped) continue
-    const review = reviewed[operation.name]
-    const strip = strippedKeys[operation.name]
-    const unverified = UNVERIFIED_GROUPS.includes(group(operation))
-    const { pagination: found, ...rest } = operation
-    // A write has no pages to follow, whatever its parameters are called.
-    const risk = riskOf(operation)
-    const pagination =
-      review?.pagination === null
-        ? undefined
-        : (review?.pagination ?? (risk === 'read' ? found : undefined))
-    const params = { ...operation.params }
-    for (const key of strip ?? []) delete params[key]
-    out.push({
-      ...rest,
-      risk,
-      ...(review
-        ? { title: review.title, description: review.description, generated: false }
-        : { description: generatedDescription(operation, unverified) }),
-      ...(strip ? { input: withoutKeys(operation.input, strip), params } : {}),
-      ...(pagination ? { pagination } : {}),
+  return operations
+    .filter(({ operation }) => operation === undefined || !(operation in skipped))
+    .map(operation => {
+      const review = reviewed[operation.name]
+      const { pagination: found, ...rest } = operation
+      const risk = riskOf(operation)
+      const pagination = paginationOf(review, risk, found)
+      return {
+        ...rest,
+        risk,
+        ...texts(operation, review),
+        ...withoutTrashKeys(operation),
+        ...(pagination ? { pagination } : {}),
+      }
     })
-  }
-  return out
 }

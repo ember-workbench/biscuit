@@ -55,20 +55,25 @@ function version(context: AuthContext): string {
   return versionOverride(context.settings) ?? DEFAULT_NOTION_VERSION
 }
 
+/** What the connection keeps about the owner of the bot. */
+function ownerMeta(owner: unknown): Record<string, Json> {
+  if (!isPlainObject(owner) || !isString(owner['type'])) return {}
+  const user = owner['user']
+  const id = isPlainObject(user) ? user['id'] : undefined
+  return { ownerType: owner['type'], ...(isNonEmptyString(id) ? { ownerUserId: dashed(id) } : {}) }
+}
+
 /** The identity in a token response of `POST /oauth/token`. */
 export function identityOfToken(token: Readonly<Record<string, unknown>>): Identity {
   const workspaceId = token['workspace_id']
   if (!isNonEmptyString(workspaceId)) {
     throw new BiscuitError('UPSTREAM', 'The Notion token response has no workspace_id.')
   }
-  const meta: Record<string, Json> = { workspaceId: dashed(workspaceId) }
-  if (isNonEmptyString(token['bot_id'])) meta['botId'] = dashed(token['bot_id'])
-  const owner = token['owner']
-  if (isPlainObject(owner) && isString(owner['type'])) {
-    meta['ownerType'] = owner['type']
-    const user = owner['user']
-    if (isPlainObject(user) && isNonEmptyString(user['id']))
-      meta['ownerUserId'] = dashed(user['id'])
+  const botId = token['bot_id']
+  const meta: Record<string, Json> = {
+    workspaceId: dashed(workspaceId),
+    ...(isNonEmptyString(botId) ? { botId: dashed(botId) } : {}),
+    ...ownerMeta(token['owner']),
   }
   const name = token['workspace_name']
   return {
@@ -115,17 +120,14 @@ function oauth(kind: OAuth2Spec['kind']): OAuth2Spec {
   }
 }
 
-/** Reads the bot user of a pasted token with `GET /users/me`. */
-async function identifyToken(context: AuthContext, credentials: Credentials): Promise<Identity> {
-  if (!isNonEmptyString(credentials.accessToken)) {
-    throw new BiscuitError('INVALID_INPUT', 'Give the Notion integration token as accessToken.')
-  }
+/** Asks Notion who the token is. Throws when it gives no answer or refuses the token. */
+async function askMe(context: AuthContext, accessToken: string): Promise<Response> {
   let response: Response
   try {
     response = await context.fetch(`${BASE_URL}/users/me`, {
       headers: {
         accept: 'application/json',
-        authorization: `Bearer ${credentials.accessToken}`,
+        authorization: `Bearer ${accessToken}`,
         'Notion-Version': version(context),
       },
     })
@@ -140,6 +142,16 @@ async function identifyToken(context: AuthContext, credentials: Credentials): Pr
       status: response.status,
     })
   }
+  return response
+}
+
+/** Reads the bot user of a pasted token with `GET /users/me`. */
+async function identifyToken(context: AuthContext, credentials: Credentials): Promise<Identity> {
+  const { accessToken } = credentials
+  if (!isNonEmptyString(accessToken)) {
+    throw new BiscuitError('INVALID_INPUT', 'Give the Notion integration token as accessToken.')
+  }
+  const response = await askMe(context, accessToken)
   const user: unknown = await response.json().catch(() => undefined)
   const bot = isPlainObject(user) ? user['bot'] : undefined
   if (!isPlainObject(user) || !isPlainObject(bot) || !isNonEmptyString(bot['workspace_id'])) {
