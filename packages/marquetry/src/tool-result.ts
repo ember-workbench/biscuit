@@ -4,7 +4,7 @@
 // `structured` object, its JSON `text`, or the result of the MCP server (`structuredContent`).
 // `readToolResult` takes each form and gives one of four views.
 import is from '@sindresorhus/is'
-import type { MirrorRecord } from '@biscuit-ts/core'
+import type { MirrorRecord, RecordRef, SharedRecord } from '@biscuit-ts/core'
 import { isRef } from './links.ts'
 
 export type BiscuitToolView =
@@ -46,6 +46,15 @@ function parse(text: string): unknown {
   }
 }
 
+/** The first text of an MCP `content` list, when the object is not a result itself. */
+function contentText(output: Readonly<Record<string, unknown>>): string | undefined {
+  if (!is.array(output['content']) || 'status' in output) return undefined
+  const first = output['content'].find(
+    item => is.plainObject(item) && item['type'] === 'text' && is.string(item['text']),
+  ) as { text: string } | undefined
+  return first?.text
+}
+
 /** The structured object in any of the forms that a transport gives. */
 function unwrap(output: unknown, depth = 0): unknown {
   if (depth > 3) return output
@@ -53,69 +62,71 @@ function unwrap(output: unknown, depth = 0): unknown {
     const parsed = parse(output)
     return is.plainObject(parsed) ? unwrap(parsed, depth + 1) : output
   }
-  if (!is.plainObject(output)) return output
+  return is.plainObject(output) ? unwrapObject(output, depth) : output
+}
+
+function unwrapObject(output: Readonly<Record<string, unknown>>, depth: number): unknown {
   // The `ToolResult` of `execute`.
   if (is.plainObject(output['structured'])) return output['structured']
   // The result of the MCP server.
   if (is.plainObject(output['structuredContent'])) return output['structuredContent']
-  if (is.array(output['content']) && !('status' in output)) {
-    const first = output['content'].find(
-      item => is.plainObject(item) && item['type'] === 'text' && is.string(item['text']),
-    ) as { text: string } | undefined
-    if (first) return unwrap(first.text, depth + 1)
-  }
-  return output
+  const text = contentText(output)
+  return text === undefined ? output : unwrap(text, depth + 1)
 }
 
 const optional = <K extends string>(key: K, value: unknown): { [P in K]?: string } =>
   (is.nonEmptyString(value) ? { [key]: clip(value, 500) } : {}) as { [P in K]?: string }
 
+type Fields = Readonly<Record<string, unknown>>
+type ViewOf<K extends BiscuitToolView['kind']> = Extract<BiscuitToolView, { kind: K }>
+
+const textOr = (value: unknown, max: number, fallback: string): string =>
+  is.nonEmptyString(value) ? clip(value, max) : fallback
+
+function pendingView(value: Fields): ViewOf<'pending'> | undefined {
+  const { status, approvalId, action } = value
+  if (status !== 'pending_approval' && status !== 'pending') return undefined
+  if (!is.nonEmptyString(approvalId)) return undefined
+  return { kind: 'pending', approvalId, ...optional('action', action) }
+}
+
+function errorView(value: Fields): ViewOf<'error'> | undefined {
+  if (value['status'] !== 'error') return undefined
+  return {
+    kind: 'error',
+    code: textOr(value['code'], 40, 'ERROR'),
+    message: textOr(value['message'], 500, 'The tool failed.'),
+    ...optional('hint', value['hint']),
+  }
+}
+
+function doneView(value: Fields): ViewOf<'done'> | undefined {
+  // `untrusted()` of core: `{ notice, data }`. The tools add `status: 'done'` around it.
+  const wrapped = 'data' in value && is.string(value['notice'])
+  if (value['status'] !== 'done' && !wrapped) return undefined
+  const truncated = value['truncated'] === true
+  const data = contentOf(value)
+  return {
+    kind: 'done',
+    ...optional('action', value['action']),
+    data,
+    truncated,
+    partial: truncated && is.string(data),
+  }
+}
+
+function contentOf(value: Fields): unknown {
+  if ('data' in value) return value['data']
+  // A result of Biscuit itself (`biscuit_find_actions`): the fields are the content.
+  const { status: _status, truncated: _truncated, truncation: _truncation, ...rest } = value
+  return rest
+}
+
 /** Reads the output of a tool call. It never throws. */
 export function readToolResult(output: unknown): BiscuitToolView {
   const value = unwrap(output)
   if (!is.plainObject(value)) return { kind: 'unknown', value }
-  const status = value['status']
-
-  if (
-    (status === 'pending_approval' || status === 'pending') &&
-    is.nonEmptyString(value['approvalId'])
-  ) {
-    return {
-      kind: 'pending',
-      approvalId: value['approvalId'],
-      ...optional('action', value['action']),
-    }
-  }
-  if (status === 'error') {
-    return {
-      kind: 'error',
-      code: is.nonEmptyString(value['code']) ? clip(value['code'], 40) : 'ERROR',
-      message: is.nonEmptyString(value['message'])
-        ? clip(value['message'], 500)
-        : 'The tool failed.',
-      ...optional('hint', value['hint']),
-    }
-  }
-  // `untrusted()` of core: `{ notice, data }`. The tools add `status: 'done'` around it.
-  const wrapped = 'data' in value && is.string(value['notice'])
-  if (status === 'done' || wrapped) {
-    const truncated = value['truncated'] === true
-    let data: unknown
-    if ('data' in value) data = value['data']
-    else {
-      // A result of Biscuit itself (`biscuit_find_actions`): the fields are the content.
-      const { status: _status, truncated: _truncated, truncation: _truncation, ...rest } = value
-      data = rest
-    }
-    return {
-      kind: 'done',
-      ...optional('action', value['action']),
-      data,
-      truncated,
-      partial: truncated && is.string(data),
-    }
-  }
-  return { kind: 'unknown', value }
+  return pendingView(value) ?? errorView(value) ?? doneView(value) ?? { kind: 'unknown', value }
 }
 
 /** One record of a tool result, with the short text of a search hit. */
@@ -128,25 +139,26 @@ export interface ToolRecord {
 
 function toolRecord(item: unknown, index: number): ToolRecord | undefined {
   if (!isRef(item)) return undefined
-  const source = item as unknown as Record<string, unknown>
-  const shared = source['shared']
+  const { connector, type, id } = item
+  const { title, url, shared, snippet } = item as RecordRef & Record<string, unknown>
   const record: MirrorRecord = {
-    connector: item.connector,
-    type: item.type,
-    id: item.id,
+    connector,
+    type,
+    id,
     data: null,
-    ...(is.string(source['title']) ? { title: source['title'] } : {}),
-    ...(is.string(source['url']) ? { url: source['url'] } : {}),
-    ...(is.plainObject(shared) && is.string(shared['type'])
-      ? { shared: shared as unknown as NonNullable<MirrorRecord['shared']> }
-      : {}),
+    ...(is.string(title) ? { title } : {}),
+    ...(is.string(url) ? { url } : {}),
+    ...(isShared(shared) ? { shared } : {}),
   }
   return {
-    key: `${index}:${item.connector}:${item.type}:${item.id}`,
+    key: `${index}:${connector}:${type}:${id}`,
     record,
-    ...(is.nonEmptyString(source['snippet']) ? { snippet: source['snippet'] } : {}),
+    ...(is.nonEmptyString(snippet) ? { snippet } : {}),
   }
 }
+
+const isShared = (value: unknown): value is SharedRecord =>
+  is.plainObject(value) && is.string(value['type'])
 
 /**
  * The records of a `biscuit_query` result (`data.records`), the hits of a `biscuit_search`

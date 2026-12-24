@@ -10,7 +10,6 @@ import { array } from '@ember/helper'
 import { on } from '@ember/modifier'
 import type { RecordRef } from '@biscuit-ts/core'
 import { BiscuitFields, BiscuitRecord, fieldsOf } from '@biscuit-ts/ember'
-import type { Field } from '@biscuit-ts/ember'
 import type { MessagePart } from '@ember-marquetry/core'
 import { groupLinks, isRef, type LinkGroup } from '../links.ts'
 import {
@@ -69,6 +68,61 @@ const PlainOutput: TOC<{ Args: { value: unknown; label?: string } }> = <template
 
 type ShellState = 'running' | 'asks' | 'allowed' | 'denied' | 'error' | 'pending' | 'done' | 'unknown'
 
+/** The view of an error text. An adapter can send the JSON text of an error result in it. */
+function readError(error: string | undefined): BiscuitToolView {
+  const read = readToolResult(error)
+  if (read.kind === 'error' || read.kind === 'pending') return read
+  const message = error === undefined || error === '' ? 'The tool failed.' : error
+  return { kind: 'error', code: 'TOOL_ERROR', message: message.slice(0, 500) }
+}
+
+// The indentation of the next templates gives the same white space in the page as when they
+// were in `ToolShell`.
+
+/** The content of a done call: the block, or the start of an output that was cut as text. */
+const DoneOutput: TOC<{ Args: { done: Done }; Blocks: { default: [done: Done] } }> = <template>
+  {{#if @done.truncated}}
+        <p class="biscuit-notice" data-biscuit-tool-truncated>
+          The tool cut this result to fit its size limit. It is not complete.
+        </p>
+      {{/if}}
+      {{#if @done.partial}}
+        <PlainOutput @value={{@done.data}} @label="Show the start of the output" />
+      {{else}}
+        {{~yield @done~}}
+      {{/if}}
+</template>
+
+/** The code of a failure with a sentence for a person, and the message of the tool. */
+const ToolFailure: TOC<{ Args: { failure: Failure } }> = <template>
+  <div class="biscuit-state biscuit-state--error" role="alert" data-biscuit-tool-error>
+        <p>
+          <code data-biscuit-tool-code>{{@failure.code}}</code>
+          <span data-biscuit-tool-code-text>{{codeText @failure.code}}</span>
+        </p>
+        <p class="biscuit-value" data-biscuit-tool-message>{{@failure.message}}</p>
+      </div>
+</template>
+
+/** The gate of the chat: a person allows the call or refuses it. */
+const CallGate: TOC<{
+  Args: { part: BiscuitToolPart; onAllow: () => void; onDeny: () => void }
+}> = <template>
+  <p data-biscuit-tool-asks>
+        The agent asks to call
+        <code>{{@part.toolName}}</code>. This does not approve a write: the policy of the app
+        decides each write.
+      </p>
+      {{#if @part.reason}}<p class="biscuit-value" data-biscuit-tool-reason>{{@part.reason}}</p>{{/if}}
+      <PlainOutput @value={{@part.input}} @label="Show the input" />
+      <div class="biscuit-approval__buttons">
+        <button type="button" class="biscuit-button" data-biscuit-tool-allow {{on "click" @onAllow}}>Allow
+          the call</button>
+        <button type="button" class="biscuit-button" data-biscuit-tool-deny {{on "click" @onDeny}}>Do not
+          allow</button>
+      </div>
+</template>
+
 /** The frame of each tool component: every state of a call but the content of a done one. */
 class ToolShell extends Component<{
   Args: BiscuitToolSignature['Args'] & { kind: string }
@@ -77,14 +131,7 @@ class ToolShell extends Component<{
   get view(): BiscuitToolView | undefined {
     const { part } = this.args
     if (part.status === 'output-available') return readToolResult(part.output)
-    if (part.status === 'output-error') {
-      // An adapter can send the JSON text of an error result as the error text.
-      const read = readToolResult(part.error)
-      if (read.kind === 'error' || read.kind === 'pending') return read
-      const message = part.error === undefined || part.error === '' ? 'The tool failed.' : part.error
-      return { kind: 'error', code: 'TOOL_ERROR', message: message.slice(0, 500) }
-    }
-    return undefined
+    return part.status === 'output-error' ? readError(part.error) : undefined
   }
 
   get state(): ShellState {
@@ -107,9 +154,6 @@ class ToolShell extends Component<{
   get unknown(): unknown {
     return this.view?.kind === 'unknown' ? this.view.value : undefined
   }
-  get inputFields(): readonly Field[] {
-    return fieldsOf(this.args.part.input)
-  }
 
   is = (state: ShellState): boolean => this.state === state
 
@@ -127,16 +171,9 @@ class ToolShell extends Component<{
       data-biscuit-tool-state={{this.state}}
     >
       {{#if this.done}}
-        {{#if this.done.truncated}}
-          <p class="biscuit-notice" data-biscuit-tool-truncated>
-            The tool cut this result to fit its size limit. It is not complete.
-          </p>
-        {{/if}}
-        {{#if this.done.partial}}
-          <PlainOutput @value={{this.done.data}} @label="Show the start of the output" />
-        {{else}}
-          {{yield this.done}}
-        {{/if}}
+        {{#DoneOutput done=this.done as |done|}}
+          {{yield done}}
+        {{/DoneOutput}}
       {{else if this.approvalId}}
         <p class="biscuit-notice" data-biscuit-tool-pending>
           This write did not run. It waits for a person to approve it.
@@ -145,27 +182,9 @@ class ToolShell extends Component<{
           <ApprovalById @id={{approvalId}} />
         {{/each}}
       {{else if this.failure}}
-        <div class="biscuit-state biscuit-state--error" role="alert" data-biscuit-tool-error>
-          <p>
-            <code data-biscuit-tool-code>{{this.failure.code}}</code>
-            <span data-biscuit-tool-code-text>{{codeText this.failure.code}}</span>
-          </p>
-          <p class="biscuit-value" data-biscuit-tool-message>{{this.failure.message}}</p>
-        </div>
+        <ToolFailure @failure={{this.failure}} />
       {{else if (this.is "asks")}}
-        <p data-biscuit-tool-asks>
-          The agent asks to call
-          <code>{{@part.toolName}}</code>. This does not approve a write: the policy of the app
-          decides each write.
-        </p>
-        {{#if @part.reason}}<p class="biscuit-value" data-biscuit-tool-reason>{{@part.reason}}</p>{{/if}}
-        <PlainOutput @value={{@part.input}} @label="Show the input" />
-        <div class="biscuit-approval__buttons">
-          <button type="button" class="biscuit-button" data-biscuit-tool-allow {{on "click" this.allow}}>Allow
-            the call</button>
-          <button type="button" class="biscuit-button" data-biscuit-tool-deny {{on "click" this.deny}}>Do not
-            allow</button>
-        </div>
+        <CallGate @part={{@part}} @onAllow={{this.allow}} @onDeny={{this.deny}} />
       {{else if (this.is "allowed")}}
         <p class="biscuit-state biscuit-state--loading" data-biscuit-tool-running>
           You allowed the call. It waits for the agent.

@@ -208,20 +208,9 @@ const FROM_RESULT =
 const PREFER_REF =
   'Prefer BiscuitRecordCard when you have the reference of the record: it shows the current data of the mirror.'
 
-/**
- * The definitions of the catalog. Use this to put the entries in a catalog of your own:
- *
- *   defineCatalog({ components: { ...yours, ...biscuitDefinitions() } })
- */
-export function biscuitDefinitions() {
-  return {
-    BiscuitRecordCard: {
-      description:
-        'One record of a connected service (GitHub, Slack, Linear and others), loaded from the mirror by its reference. ' +
-        'Use it to show a record that a biscuit_query, biscuit_search, biscuit_get_record or biscuit_links result names. ' +
-        'You pass only the reference. The app reads the content, so the card always shows the real record.',
-      props: z.strictObject(refShape),
-    },
+/** The cards of the shared types: each one takes the fields of an inline record. */
+const cardDefinitions = () =>
+  ({
     BiscuitPersonCard: {
       description: `A person or a bot of a service: name, handle and email. ${FROM_RESULT} ${PREFER_REF}`,
       props: z.strictObject({ type: kind('person').optional(), ...personShape, ...sourceShape }),
@@ -250,6 +239,11 @@ export function biscuitDefinitions() {
       description: `One calendar event: the title, the time, the status, the place, the call and the people. ${FROM_RESULT} ${PREFER_REF}`,
       props: z.strictObject({ type: kind('event').optional(), ...eventShape, ...sourceShape }),
     },
+  }) satisfies Record<string, ComponentDefinition>
+
+/** The entries with more than one record. */
+const listDefinitions = () =>
+  ({
     BiscuitRecordList: {
       description:
         'A list of records with an optional title. Use it for the hits of biscuit_search or the records of biscuit_query. ' +
@@ -277,6 +271,11 @@ export function biscuitDefinitions() {
         title: text('The heading. Default: "Linked records".').optional(),
       }),
     },
+  }) satisfies Record<string, ComponentDefinition>
+
+/** The entries that the app loads by the id of a connection or of an approval. */
+const statusDefinitions = () =>
+  ({
     BiscuitConnectionStatus: {
       description:
         'The sync status of one connection: the state of the connection and the progress of each sync resource. ' +
@@ -294,6 +293,25 @@ export function biscuitDefinitions() {
         approvalId: id('The "approvalId" of the tool result with the status "pending_approval".'),
       }),
     },
+  }) satisfies Record<string, ComponentDefinition>
+
+/**
+ * The definitions of the catalog. Use this to put the entries in a catalog of your own:
+ *
+ *   defineCatalog({ components: { ...yours, ...biscuitDefinitions() } })
+ */
+export function biscuitDefinitions() {
+  return {
+    BiscuitRecordCard: {
+      description:
+        'One record of a connected service (GitHub, Slack, Linear and others), loaded from the mirror by its reference. ' +
+        'Use it to show a record that a biscuit_query, biscuit_search, biscuit_get_record or biscuit_links result names. ' +
+        'You pass only the reference. The app reads the content, so the card always shows the real record.',
+      props: z.strictObject(refShape),
+    },
+    ...cardDefinitions(),
+    ...listDefinitions(),
+    ...statusDefinitions(),
   } satisfies Record<string, ComponentDefinition>
 }
 

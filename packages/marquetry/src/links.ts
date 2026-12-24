@@ -31,6 +31,17 @@ export function isRef(value: unknown): value is RecordRef {
 const same = (a: RecordRef, b: RecordRef): boolean =>
   a.connector === b.connector && a.type === b.type && a.id === b.id
 
+/** The other end of one link, or `undefined` for a value that is not a link. */
+function itemOf(link: unknown, of: RecordRef | undefined): LinkedItem | undefined {
+  if (!is.plainObject(link)) return undefined
+  const { from, to } = link as Partial<Link>
+  if (!isRef(from) || !isRef(to)) return undefined
+  const { connector, type, id } = of && same(to, of) ? from : to
+  const relation = is.string(link['relation']) ? link['relation'] : 'linked'
+  const key = JSON.stringify([connector, type, id, relation])
+  return { key, ref: { connector, type, id }, relation }
+}
+
 /**
  * The other end of each link of `of`, one time each, in groups by connector. With no `of`,
  * the `to` end of each link.
@@ -40,18 +51,11 @@ export function groupLinks(links: readonly unknown[], of?: RecordRef): readonly 
   const seen = new Set<string>()
   for (const link of links) {
     if (seen.size >= MAX_LINKED_RECORDS) break
-    if (!is.plainObject(link)) continue
-    const { from, to } = link as Partial<Link>
-    if (!isRef(from) || !isRef(to)) continue
-    const other = of && same(to, of) ? from : to
-    const relation = is.string(link['relation']) ? link['relation'] : 'linked'
-    const ref: RecordRef = { connector: other.connector, type: other.type, id: other.id }
-    const key = JSON.stringify([ref.connector, ref.type, ref.id, relation])
-    if (seen.has(key)) continue
-    seen.add(key)
-    const items = groups.get(ref.connector) ?? []
-    items.push({ key, ref, relation })
-    groups.set(ref.connector, items)
+    const item = itemOf(link, of)
+    if (!item || seen.has(item.key)) continue
+    seen.add(item.key)
+    const { connector } = item.ref
+    groups.set(connector, [...(groups.get(connector) ?? []), item])
   }
   return [...groups].map(([connector, items]) => ({ connector, items }))
 }
