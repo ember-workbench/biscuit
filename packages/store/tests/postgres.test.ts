@@ -620,6 +620,14 @@ for (const spec of backends()) {
     })
 
     describe('approvals', () => {
+      it('gives the code INVALID to an approval state that is not one', async () => {
+        const { store } = await owner()
+        for (const state of ['done', 'constructor']) {
+          const patch = store.updateApproval('tenant-a', 'a', { state: state as never })
+          expect(await codeOf(patch), state).toBe('INVALID')
+        }
+      })
+
       it('gives the code APPROVAL_STATE to a second approve, and NOT_FOUND to an unknown id', async () => {
         const { store } = await owner()
         await store.createApproval({

@@ -1275,8 +1275,9 @@ where l.tenant = $1 and (
       if (patch.error !== undefined) sets.push(`error = ${p(text(patch.error))}`)
       let guard = ''
       if (patch.state !== undefined) {
+        if (!Object.hasOwn(TRANSITIONS, patch.state))
+          throw new StoreError('INVALID', 'The patch has an unknown approval state.')
         const from = TRANSITIONS[patch.state]
-        if (!from) throw new StoreError('INVALID', 'The patch has an unknown approval state.')
         sets.push(`state = ${p(patch.state)}`)
         // Compare and set: the row changes only from a state that allows it. Of two approves
         // at one time, the second finds no row, because the first holds the row lock.
