@@ -409,7 +409,8 @@ export function findIssue(
     ...(alternatives ? [`(${alternatives})-(\\d+)(?!\\d)`] : []),
     '([A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+)?#(\\d+)(?!\\d)',
   ].join('|')
-  const magic = new RegExp(`(?<![A-Za-z])(?:${words})\\s*:?\\s*\\[?(?:${ids})`, 'gi')
+  // One run of spaces has one way to match, so a long run stays fast.
+  const magic = new RegExp(`(?<![A-Za-z])(?:${words})\\s*(?::\\s*)?\\[?(?:${ids})`, 'gi')
   for (const match of pr.body.matchAll(magic)) {
     // With no known key, the pattern has only the two groups of a GitHub issue.
     const [quote, key, number, repo, issue] = alternatives

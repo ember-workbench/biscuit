@@ -359,3 +359,20 @@ describe('repoLinksFromFiles (Kiln: load-links.test.ts)', () => {
     })
   })
 })
+
+describe('text that a repo or a contributor writes', () => {
+  it('reads a long run of spaces after a magic word in linear time', () => {
+    const body = `Fixes${' '.repeat(60_000)}x`
+    const start = performance.now()
+
+    expect(findIssue(pr({ number: 1, body }), new Set(['LAT']))).toBeNull()
+
+    expect(performance.now() - start).toBeLessThan(500)
+  })
+
+  it('keeps the forms with a colon, spaces and a bracket', () => {
+    for (const text of ['Fixes LAT-1', 'fixes:LAT-1', 'Fixes  :  [LAT-1]', 'part  of\nLAT-1']) {
+      expect(findIssue(pr({ number: 1, body: text }), new Set(['LAT']))?.id, text).toBe('LAT-1')
+    }
+  })
+})
