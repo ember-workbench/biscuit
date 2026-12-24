@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import socket
+import threading
 from datetime import UTC, datetime
 
 import pytest
@@ -9,6 +11,7 @@ import pytest
 from biscuit_django import (
     ApiError,
     BiscuitClient,
+    BiscuitConnectionError,
     BiscuitError,
     ForbiddenError,
     InvalidInputError,
@@ -139,3 +142,32 @@ def test_a_redirect_is_not_followed(client: BiscuitClient, stub: StubServer) -> 
         client.health()
     assert caught.value.status == 302
     assert [r.operation for r in stub.requests] == ["health"]
+
+
+def cut_answer(status: str) -> tuple[str, threading.Thread]:
+    """The URL of a server that sends one answer with less text than it says, then closes."""
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def serve() -> None:
+        with server, server.accept()[0] as found:
+            found.recv(65536)
+            found.sendall(f"HTTP/1.1 {status}\r\ncontent-length: 99\r\n\r\n{{".encode())
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    return f"http://127.0.0.1:{server.getsockname()[1]}", thread
+
+
+def test_an_error_answer_that_is_cut_keeps_its_status() -> None:
+    url, thread = cut_answer("503 Busy")
+    with pytest.raises(ServerError) as caught:
+        BiscuitClient(url, retries=0).health()
+    thread.join()
+    assert (caught.value.status, caught.value.code) == (503, "UNKNOWN")
+
+
+def test_a_2xx_answer_that_is_cut_is_a_connection_error() -> None:
+    url, thread = cut_answer("200 OK")
+    with pytest.raises(BiscuitConnectionError, match="IncompleteRead"):
+        BiscuitClient(url, retries=0).health()
+    thread.join()

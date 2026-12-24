@@ -212,7 +212,9 @@ class _Transport:
                 text: bytes = response.read()
         except urllib.error.HTTPError as error:
             with error:
-                raise error_from_response(error.code, error.read(), dict(error.headers)) from None
+                raise error_from_response(
+                    error.code, _error_body(error), dict(error.headers)
+                ) from None
         except TimeoutError:
             raise _timeout(operation) from None
         except urllib.error.URLError as error:
@@ -229,6 +231,14 @@ class _Transport:
             raise InvalidResponseError(
                 f"The Biscuit server gave a {status} answer that is not JSON."
             ) from None
+
+
+def _error_body(error: urllib.error.HTTPError) -> bytes:
+    """The text of an answer that is not 2xx. A cut answer still has its status."""
+    try:
+        return error.read()
+    except (OSError, http.client.HTTPException):
+        return b""
 
 
 def _timeout(operation: Operation) -> BiscuitTimeoutError:
