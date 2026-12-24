@@ -456,3 +456,32 @@ describe('the rules of a VTIMEZONE', () => {
     )
   })
 })
+
+describe('the small parts of an event', () => {
+  it('takes the next property for a call when the first one is empty', () => {
+    const event = one(
+      'DTSTART:20260309T160000Z',
+      'CONFERENCE:',
+      'X-GOOGLE-CONFERENCE: https://meet.example.test/a ',
+    )
+    expect(event.meetingUrl).toBe('https://meet.example.test/a')
+  })
+
+  it('reads the role of a person that does not take part, and gives no role for none', () => {
+    const { attendees } = one(
+      'DTSTART:20260309T160000Z',
+      'ATTENDEE;ROLE=NON-PARTICIPANT:mailto:a@example.test',
+      'ATTENDEE:mailto:b@example.test',
+    )
+    expect(attendees).toStrictEqual([
+      { email: 'a@example.test', response: 'needs-action', role: 'optional' },
+      { email: 'b@example.test', response: 'needs-action' },
+    ])
+  })
+
+  it('reads the days of a duration of an all-day event', () => {
+    expect(one('DTSTART;VALUE=DATE:20260309', 'DURATION:P2D').end).toBe('2026-03-11')
+    expect(one('DTSTART;VALUE=DATE:20260309', 'DURATION:P1DT24H').end).toBe('2026-03-11')
+    expect(one('DTSTART:20260309T160000', 'DURATION:-PT1H').end).toBe('2026-03-09T15:00:00')
+  })
+})
