@@ -802,6 +802,7 @@ export function createBiscuit(options: BiscuitOptions): Biscuit {
         await decide(tenant, id, { state: 'approved', ...decided })
 
         let secrets: string[] = []
+        let output: unknown
         try {
           const item = action(approval.action)
           const connection = await store.getConnection(tenant, approval.connectionId)
@@ -818,14 +819,15 @@ export function createBiscuit(options: BiscuitOptions): Biscuit {
             throw needsReauth(connection, 'connect it again.')
           validateInput(item, approval.input)
           secrets = secretValues(await store.getCredentials(connection.id))
-          const { output } = await execute(item, approval.input, connection)
-          return await store.updateApproval(tenant, id, { result: output })
+          output = (await execute(item, approval.input, connection)).output
         } catch (error) {
           return await store.updateApproval(tenant, id, {
             state: 'failed',
             error: redact(errorMessage(error), secrets, 500),
           })
         }
+        // Outside the `try`: the action ran, so a fault of the store must not say that it failed.
+        return await store.updateApproval(tenant, id, { result: output })
       } finally {
         approving.delete(id)
       }

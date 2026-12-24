@@ -130,3 +130,28 @@ describe('a refresh with a network fault', () => {
     expect((await store.getConnection('t1', made.id))?.status).toBe('live')
   })
 })
+
+describe('an approved action whose result cannot be stored', () => {
+  it('is not marked as failed: the action ran', async () => {
+    const inner = memoryStore()
+    const store: Store = {
+      ...inner,
+      async updateApproval(tenant, id, patch) {
+        if (patch.result !== undefined) throw new Error('the database is down')
+        return inner.updateApproval(tenant, id, patch)
+      },
+    }
+    const { biscuit, calls } = setup({
+      store,
+      now: () => new Date(),
+      policy: { approveWrite: () => ({ decision: 'ask' }) } as never,
+    })
+    await connect(store)
+    const asked = await biscuit.run('acme.messages.post', { channel: 'C1', text: 'hi' }, alice)
+    if (asked.status !== 'pending') throw new Error('no approval')
+    const error = await errorOf(biscuit.approvals.approve(asked.approval.id, alice))
+    expect(error.message).toBe('the database is down')
+    expect(calls).toHaveLength(1)
+    expect((await biscuit.approvals.get(alice, asked.approval.id)).state).toBe('approved')
+  })
+})
