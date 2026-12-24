@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from biscuit_django import (
@@ -51,6 +53,11 @@ def test_actions_list_with_no_filter_sends_no_query(
     assert stub.last.query is None
 
 
+def test_an_empty_filter_is_not_sent(client: BiscuitClient, stub: StubServer) -> None:
+    client.actions.list(search="", limit=0)
+    assert stub.last.query == "limit=0"
+
+
 def test_actions_all_walks_each_page(client: BiscuitClient, stub: StubServer) -> None:
     first, second = fixture("listActions", 200)["actions"]
     stub.answer("listActions", 200, {"actions": [first], "total": 2, "cursor": "p2"})
@@ -95,7 +102,9 @@ def test_run_result_matches_by_pattern(client: BiscuitClient) -> None:
     assert text == "done 12"
 
 
-@pytest.mark.parametrize("body", [{"status": "later"}, {"status": "pending"}, [1]])
+@pytest.mark.parametrize(
+    "body", [{"status": "later"}, {"status": "pending"}, {"status": "x", "approval": {}}, [1]]
+)
 def test_run_refuses_an_answer_with_no_known_status(
     client: BiscuitClient, stub: StubServer, body: object
 ) -> None:
@@ -226,8 +235,17 @@ def test_a_base_url_with_a_slash_at_the_end(stub: StubServer) -> None:
 
 @pytest.mark.parametrize(
     "url",
-    ["", "app.example.com/biscuit", "ftp://app.example.com", "https://user:pw@app.example.com/b"],
+    [
+        "",
+        None,
+        "app.example.com/biscuit",
+        "ftp://app.example.com",
+        "https://",
+        "https://[",
+        "https://user:pw@app.example.com/b",
+        "https://user@app.example.com/b",
+    ],
 )
-def test_a_wrong_base_url_is_refused(url: str) -> None:
+def test_a_wrong_base_url_is_refused(url: Any) -> None:
     with pytest.raises(ConfigurationError):
         BiscuitClient(url)

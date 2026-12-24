@@ -66,6 +66,14 @@ def test_a_read_waits_for_retry_after(
     assert sleeps == [2.0]
 
 
+def test_the_longest_wait_is_permitted(
+    client: BiscuitClient, stub: StubServer, sleeps: list[float]
+) -> None:
+    stub.problem("getAction", "RATE_LIMITED", {"retry-after": "5"})
+    client.actions.get("github.issues.list")
+    assert sleeps == [5.0]
+
+
 def test_a_long_retry_after_is_not_waited_for(
     client: BiscuitClient, stub: StubServer, sleeps: list[float]
 ) -> None:
@@ -158,3 +166,12 @@ def test_retries_zero_sends_one_request(stub: StubServer) -> None:
     with pytest.raises(ServerError):
         BiscuitClient(stub.base_url, retries=0).health()
     assert len(stub.requests) == 1
+
+
+def test_a_connect_that_is_too_slow_is_a_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    def slow(*_args: object, **_options: object) -> None:
+        raise TimeoutError
+
+    monkeypatch.setattr(socket, "create_connection", slow)
+    with pytest.raises(BiscuitTimeoutError):
+        BiscuitClient("http://127.0.0.1:1", retries=0).health()

@@ -90,6 +90,10 @@ def test_retry_after_reads_a_date() -> None:
     now = datetime(2026, 12, 11, 10, 0, 0, tzinfo=UTC)
     assert parse_retry_after("Fri, 11 Dec 2026 10:00:30 GMT", now) == 30.0
     assert parse_retry_after("Fri, 11 Dec 2026 09:00:00 GMT", now) == 0.0
+    # `-0000`: a date with no zone is UTC.
+    assert parse_retry_after("Fri, 11 Dec 2026 10:00:30 -0000", now) == 30.0
+    assert parse_retry_after("Fri, 11 Dec 2026 12:00:30 +0200", now) == 30.0
+    assert parse_retry_after("Fri, 11 Dec 2020 10:00:30 GMT") == 0.0
     assert parse_retry_after(None) is None
     assert parse_retry_after("soon") is None
 

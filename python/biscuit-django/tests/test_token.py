@@ -74,6 +74,9 @@ def test_a_token_needs_a_tenant(token: Token) -> None:
 def test_the_secret_needs_32_bytes_and_is_not_repeated() -> None:
     with pytest.raises(ConfigurationError) as caught:
         Token("short-secret")
+    Token("s" * 32)
+    with pytest.raises(ConfigurationError):
+        Token("s" * 31)
     assert "short-secret" not in str(caught.value)
     with pytest.raises(ConfigurationError):
         Token(None)  # type: ignore[arg-type]
@@ -110,6 +113,26 @@ def test_verify_refuses_the_algorithm_none(token: Token) -> None:
     none = encode(json.dumps({"alg": "none", "typ": "JWT"}).encode())
     with pytest.raises(TokenError):
         token.verify(f"{none}.{body}.", now=NOW)
+
+
+def signed(head: dict[str, Any], payload: Any) -> str:
+    """A token with a correct signature, whatever its parts are."""
+    text = ".".join(encode(json.dumps(part).encode()) for part in (head, payload))
+    digest = hmac.new(BISCUIT_TEST_SECRET.encode(), text.encode(), hashlib.sha256)
+    return f"{text}.{encode(digest.digest())}"
+
+
+def test_verify_reads_each_part_after_the_signature(token: Token) -> None:
+    head = {"alg": "HS256", "typ": "JWT"}
+    payload = {"tenant": "acme", "aud": "biscuit", "exp": NOW + 1}
+    assert token.verify(signed(head, payload), now=NOW) == payload
+    with pytest.raises(TokenError, match="HS256"):
+        token.verify(signed({**head, "alg": "none"}, payload), now=NOW)
+    with pytest.raises(TokenError, match="not a JWT"):
+        token.verify(signed(head, ["acme"]), now=NOW)
+    for expires in (None, True, str(NOW + 1), NOW + 1.5):
+        with pytest.raises(TokenError, match="expired"):
+            token.verify(signed(head, {**payload, "exp": expires}), now=NOW)
 
 
 @pytest.mark.parametrize(
