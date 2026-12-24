@@ -5,6 +5,7 @@ import { Fixture } from './fixtures.js'
 import { isReply, reply, type FakeReply } from './reply.js'
 import { createGraphqlValidator, type GraphqlValidator } from './graphql-schema.js'
 import { createOpenApiValidator, type OpenApiValidator } from './openapi.js'
+import { textHolds } from './validate.js'
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS'
 
@@ -599,7 +600,7 @@ export function fakeService(options: FakeServiceOptions): FakeService {
         const parts = [request.url.href, request.text ?? '']
         request.headers.forEach((value, key) => parts.push(`${key}: ${value}`))
         const all = parts.join('\n')
-        return real.some(secret => all.includes(secret))
+        return real.some(secret => textHolds(all, secret))
       })
     },
     assertAuthOnlyToOrigin(secrets = [], allowedOrigins = []) {

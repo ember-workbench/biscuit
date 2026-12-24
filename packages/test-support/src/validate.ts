@@ -300,5 +300,19 @@ export function scanText(value: unknown, depth = 0): string {
 /** `true` when the value, or an error, holds one of the secrets. */
 export function holdsSecret(value: unknown, secrets: readonly string[]): boolean {
   const text = scanText(value)
-  return secrets.some(secret => secret !== '' && text.includes(secret))
+  return secrets.some(secret => textHolds(text, secret))
+}
+
+/**
+ * `true` when the text holds the secret. JSON writes a line break or a quote in another way, and
+ * an error in a value is JSON in JSON, so each of these forms counts.
+ */
+export function textHolds(text: string, secret: string): boolean {
+  if (secret === '') return false
+  let form = secret
+  for (let level = 0; level < 4; level += 1) {
+    if (text.includes(form)) return true
+    form = JSON.stringify(form).slice(1, -1)
+  }
+  return false
 }
