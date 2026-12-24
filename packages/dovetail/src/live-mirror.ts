@@ -228,7 +228,14 @@ export function liveMirror(
           }
           continue
         }
-        const size = JSON.stringify(pending.resource).length
+        let size: number
+        try {
+          size = JSON.stringify(pending.resource).length
+        } catch (error) {
+          // A mapping of the host app made it. `send` runs in a timer, so a throw ends the process.
+          report(error, { phase: 'publish', room })
+          continue
+        }
         if (
           resources.length >= maxBatch ||
           (resources.length > 0 && bytes + size > maxBatchBytes)

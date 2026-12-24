@@ -63,3 +63,22 @@ describe('what a client must not keep', () => {
     expect(take()).toEqual([`-${room('all')} x/1`])
   })
 })
+
+describe('a resource that is not JSON', () => {
+  it('reports it, and sends the other resources', () => {
+    const { change, take, errors, mirror } = setup({
+      debounceMs: 60_000,
+      resource: item => ({
+        type: 'x',
+        id: item.id,
+        attributes: item.id === '2' ? { big: 1n as unknown as number } : {},
+      }),
+    })
+    change({ records: [record('1'), record('2'), record('3')] })
+    return mirror.flush().then(() => {
+      expect(take()).toEqual([`+${room('all')} x/1,x/3`])
+      expect(errors).toEqual([[expect.any(TypeError), { phase: 'publish', room: room('all') }]])
+      expect(mirror.stats).toEqual({ published: 2, removed: 0, errors: 1 })
+    })
+  })
+})
