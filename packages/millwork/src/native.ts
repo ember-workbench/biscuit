@@ -75,26 +75,36 @@ interface Walk {
   readonly depth: number
 }
 
+interface Resolved {
+  readonly schema: Schema
+  readonly walk: Walk
+}
+
+/** The schema that a local `$ref` names. */
+function targetOf(root: Schema, ref: string): unknown {
+  let target: unknown = root
+  for (const part of ref.slice(2).split('/')) {
+    const key = part.replace(/~1/g, '/').replace(/~0/g, '~')
+    target = isPlainObject(target) ? target[key] : undefined
+  }
+  return target
+}
+
+function followRef(ref: string, walk: Walk): Resolved | undefined {
+  if (!ref.startsWith('#/') || walk.refs.includes(ref)) return undefined
+  return resolve(targetOf(walk.root, ref), { ...walk, refs: [...walk.refs, ref] })
+}
+
+const isNullType = (schema: unknown): boolean => isPlainObject(schema) && schema.type === 'null'
+
 /** Follows a local `$ref`, and takes the one branch of an `anyOf` or `oneOf` that is not null. */
-function resolve(schema: unknown, walk: Walk): { schema: Schema; walk: Walk } | undefined {
+function resolve(schema: unknown, walk: Walk): Resolved | undefined {
   if (!isPlainObject(schema)) return undefined
-  const ref = schema.$ref
-  if (isString(ref)) {
-    if (!ref.startsWith('#/') || walk.refs.includes(ref)) return undefined
-    let target: unknown = walk.root
-    for (const part of ref.slice(2).split('/')) {
-      const key = part.replace(/~1/g, '/').replace(/~0/g, '~')
-      target = isPlainObject(target) ? target[key] : undefined
-    }
-    return resolve(target, { ...walk, refs: [...walk.refs, ref] })
-  }
-  for (const word of ['anyOf', 'oneOf'] as const) {
-    const branches = schema[word]
-    if (!isArray(branches)) continue
-    const real = branches.filter(branch => !(isPlainObject(branch) && branch.type === 'null'))
-    return real.length === 1 ? resolve(real[0], walk) : undefined
-  }
-  return { schema, walk }
+  if (isString(schema.$ref)) return followRef(schema.$ref, walk)
+  const branches = [schema.anyOf, schema.oneOf].find(list => isArray(list))
+  if (!isArray(branches)) return { schema, walk }
+  const real = branches.filter(branch => !isNullType(branch))
+  return real.length === 1 ? resolve(real[0], walk) : undefined
 }
 
 function typeOf(schema: Schema): string | undefined {
@@ -113,27 +123,34 @@ type Kind =
   | { readonly kind: 'shape'; readonly cls: typeof Shape }
   | { readonly kind: 'shapes'; readonly cls: typeof Shape; readonly key?: string }
 
+/** A field of a nested shape. */
+function shapeInput(name: string, found: Kind, time: ValueRef): FieldInput {
+  const optional = { name, optional: true }
+  switch (found.kind) {
+    case 'plain':
+      return optional
+    case 'time':
+      return { ...optional, codec: time as string }
+    case 'shape':
+      return { ...optional, shape: found.cls }
+    case 'shapes':
+      return { ...optional, shape: found.cls, array: true, ...keyOption(found) }
+  }
+}
+
+const keyOption = ({ key }: { readonly key?: string }): { key?: string } =>
+  key === undefined ? {} : { key }
+
 function nestedShape(name: string, schema: Schema, walk: Walk): typeof Shape | undefined {
   const properties = schema.properties
   if (!isPlainObject(properties) || walk.depth >= MAX_DEPTH) return undefined
   const names = Object.keys(properties)
   // A property with the name of a member of `Shape` (`changes`, `isDirty`) would hide it.
   if (names.length === 0 || names.some(key => key in Shape.prototype)) return undefined
-  const fields = names.map((key): FieldInput => {
-    const found = classify(`${name}.${key}`, properties[key], { ...walk, depth: walk.depth + 1 })
-    if (found.kind === 'time') return { name: key, codec: walk.time as string, optional: true }
-    if (found.kind === 'shape') return { name: key, shape: found.cls, optional: true }
-    if (found.kind === 'shapes') {
-      return {
-        name: key,
-        shape: found.cls,
-        array: true,
-        optional: true,
-        ...(found.key === undefined ? {} : { key: found.key }),
-      }
-    }
-    return { name: key, optional: true }
-  })
+  const below = { ...walk, depth: walk.depth + 1 }
+  const fields = names.map(key =>
+    shapeInput(key, classify(`${name}.${key}`, properties[key], below), walk.time),
+  )
   return shapeClass(name, fields, stableJson([String(codecName(walk.time)), schema]))
 }
 
@@ -141,26 +158,64 @@ function codecName(ref: ValueRef): unknown {
   return isString(ref) ? ref : 'name' in ref ? ref.name : (ref as { type?: string }).type
 }
 
+const PLAIN: Kind = Object.freeze({ kind: 'plain' })
+
 function classify(name: string, input: unknown, from: Walk): Kind {
   const resolved = resolve(input, from)
-  if (!resolved) return { kind: 'plain' }
+  if (!resolved) return PLAIN
   const { schema, walk } = resolved
-  const type = typeOf(schema)
-  if (type === 'string') return { kind: schema.format === 'date-time' ? 'time' : 'plain' }
-  if (type === 'object') {
-    const cls = nestedShape(name, schema, walk)
-    return cls ? { kind: 'shape', cls } : { kind: 'plain' }
+  switch (typeOf(schema)) {
+    case 'string':
+      return schema.format === 'date-time' ? { kind: 'time' } : PLAIN
+    case 'object': {
+      const cls = nestedShape(name, schema, walk)
+      return cls ? { kind: 'shape', cls } : PLAIN
+    }
+    case 'array':
+      return classifyList(name, schema, walk)
+    default:
+      return PLAIN
   }
-  if (type === 'array') {
-    const items = resolve(schema.items, walk)
-    if (!items || typeOf(items.schema) !== 'object') return { kind: 'plain' }
-    const cls = nestedShape(`${name}[]`, items.schema, items.walk)
-    if (!cls) return { kind: 'plain' }
-    const properties = items.schema.properties
-    const keyed = isPlainObject(properties) && 'id' in properties
-    return { kind: 'shapes', cls, ...(keyed ? { key: 'id' } : {}) }
+}
+
+/** A list of objects is a list of shapes. */
+function classifyList(name: string, schema: Schema, walk: Walk): Kind {
+  const items = resolve(schema.items, walk)
+  if (!items || typeOf(items.schema) !== 'object') return PLAIN
+  const cls = nestedShape(`${name}[]`, items.schema, items.walk)
+  if (!cls) return PLAIN
+  const properties = items.schema.properties
+  const keyed = isPlainObject(properties) && 'id' in properties
+  return { kind: 'shapes', cls, ...(keyed ? { key: 'id' } : {}) }
+}
+
+/** The field of a native property. */
+function nativeField(name: string, found: Kind, time: ValueRef): Field {
+  switch (found.kind) {
+    case 'plain':
+      return valueField(name)
+    case 'time':
+      return valueField(name, time)
+    case 'shape':
+      return shapeField(name, found.cls)
+    case 'shapes':
+      return shapeArrayField(name, found.cls, keyOption(found))
   }
-  return { kind: 'plain' }
+}
+
+/** The fields that each record has. They win over a native property with the same name. */
+const COMMON: ReadonlySet<string> = new Set(['url', 'title', 'updatedAt'])
+
+/** The fields of the native data. Data that is no object is in the attribute `value`. */
+function nativeFields(type: string, { schema, walk }: Resolved): Field[] {
+  const properties = isPlainObject(schema.properties) ? schema.properties : {}
+  const hasValue = typeOf(schema) !== 'object' && Object.keys(schema).length > 0
+  const fields = Object.entries(properties)
+    .filter(([key]) => !COMMON.has(attributeName(key)))
+    .map(([key, property]) =>
+      nativeField(attributeName(key), classify(`${type}.${key}`, property, walk), walk.time),
+    )
+  return [...(hasValue ? [valueField('value')] : []), ...fields]
 }
 
 /**
@@ -188,28 +243,9 @@ export function nativeSchema(
   const time = options.datetime ?? datetime
   const root: Schema =
     native.schema ?? (options.sample === undefined ? {} : inferJsonSchema(options.sample))
-  const walk: Walk = { root, time, refs: [], depth: 0 }
-  const top = resolve(root, walk)
-  const properties = top && isPlainObject(top.schema.properties) ? top.schema.properties : {}
-  const common = new Set(['url', 'title', 'updatedAt'])
+  const top = resolve(root, { root, time, refs: [], depth: 0 })
   const fields: Field[] = [valueField('url'), valueField('title'), valueField('updatedAt', time)]
-  if (top && typeOf(top.schema) !== 'object' && Object.keys(top.schema).length > 0) {
-    // Data that is no object is in the attribute `value`.
-    fields.push(valueField('value'))
-  }
-  for (const [key, property] of Object.entries(properties)) {
-    const name = attributeName(key)
-    if (common.has(name)) continue
-    const found = classify(`${type}.${key}`, property, top?.walk ?? walk)
-    if (found.kind === 'time') fields.push(valueField(name, time))
-    else if (found.kind === 'shape') fields.push(shapeField(name, found.cls))
-    else if (found.kind === 'shapes') {
-      fields.push(
-        shapeArrayField(name, found.cls, found.key === undefined ? {} : { key: found.key }),
-      )
-    } else fields.push(valueField(name))
-  }
-  return withDefaults({ type, fields })
+  return withDefaults({ type, fields: [...fields, ...(top ? nativeFields(type, top) : [])] })
 }
 
 /** The schema of each native type of a connector. `samples` has a sample `data` by type name. */

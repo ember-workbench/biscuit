@@ -94,6 +94,32 @@ function readRef(path: string): RecordRef | undefined {
   }
 }
 
+function readQuery(params: URLSearchParams): ParsedRequest | undefined {
+  let query: Json
+  try {
+    query = JSON.parse(params.get('q') ?? '') as Json
+  } catch {
+    return undefined
+  }
+  if (!isPlainObject(query)) return undefined
+  return { kind: 'query', query: query as Query, options: readOptions(params) }
+}
+
+function readRefs(params: URLSearchParams): ParsedRequest | undefined {
+  const refs = params.getAll('ref').map(parseResourceId)
+  if (refs.some(ref => ref === undefined)) return undefined
+  return { kind: 'records', refs: refs as RecordRef[] }
+}
+
+/** Reads `record/<ref>` and `links/<ref>`. */
+function readRefPath(path: string, params: URLSearchParams): ParsedRequest | undefined {
+  const kind = path.startsWith('record/') ? 'record' : 'links'
+  if (!path.startsWith(`${kind}/`)) return undefined
+  const ref = readRef(path.slice(kind.length + 1))
+  if (!ref) return undefined
+  return kind === 'record' ? { kind, ref, options: readOptions(params) } : { kind, ref }
+}
+
 /** Reads a URL of this file. `undefined` for each other URL. */
 export function parseUrl(url: string): ParsedRequest | undefined {
   if (!url.startsWith(URL_SCHEME)) return undefined
@@ -101,28 +127,7 @@ export function parseUrl(url: string): ParsedRequest | undefined {
   const mark = rest.indexOf('?')
   const path = mark === -1 ? rest : rest.slice(0, mark)
   const params = new URLSearchParams(mark === -1 ? '' : rest.slice(mark + 1))
-  if (path === 'query') {
-    let query: Json
-    try {
-      query = JSON.parse(params.get('q') ?? '') as Json
-    } catch {
-      return undefined
-    }
-    if (!isPlainObject(query)) return undefined
-    return { kind: 'query', query: query as Query, options: readOptions(params) }
-  }
-  if (path === 'records') {
-    const refs = params.getAll('ref').map(parseResourceId)
-    if (refs.some(ref => ref === undefined)) return undefined
-    return { kind: 'records', refs: refs as RecordRef[] }
-  }
-  if (path.startsWith('record/')) {
-    const ref = readRef(path.slice('record/'.length))
-    return ref ? { kind: 'record', ref, options: readOptions(params) } : undefined
-  }
-  if (path.startsWith('links/')) {
-    const ref = readRef(path.slice('links/'.length))
-    return ref ? { kind: 'links', ref } : undefined
-  }
-  return undefined
+  if (path === 'query') return readQuery(params)
+  if (path === 'records') return readRefs(params)
+  return readRefPath(path, params)
 }

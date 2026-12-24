@@ -271,22 +271,19 @@ const keyOf = (resource: ResourceIdentifier): string => JSON.stringify([resource
  */
 export function toDocument(page: QueryPage, options: DocumentOptions = {}): JsonApiDocument {
   const seen = new Set<string>()
-  const data: JsonApiResource[] = []
-  const included: JsonApiResource[] = []
-  const add = (list: JsonApiResource[], resource: JsonApiResource | undefined): void => {
-    if (!resource || seen.has(keyOf(resource))) return
-    seen.add(keyOf(resource))
-    list.push(resource)
-  }
-  for (const record of page.records) add(data, toResource(record, options))
-  if (options.both) {
-    for (const record of page.records) {
-      for (const resource of toResources(record, options)) add(included, resource)
-    }
-  }
-  for (const record of options.included ?? []) {
-    add(included, toResource(record, { ...options, view: 'shared' }) ?? nativeResource(record))
-  }
+  /** The resources of a list that the document does not have yet. */
+  const fresh = (list: readonly (JsonApiResource | undefined)[]): JsonApiResource[] =>
+    list.filter((resource): resource is JsonApiResource => {
+      if (!resource || seen.has(keyOf(resource))) return false
+      seen.add(keyOf(resource))
+      return true
+    })
+  const data = fresh(page.records.map(record => toResource(record, options)))
+  const both = options.both ? page.records.flatMap(record => toResources(record, options)) : []
+  const more = (options.included ?? []).map(
+    record => toResource(record, { ...options, view: 'shared' }) ?? nativeResource(record),
+  )
+  const included = fresh([...both, ...more])
   return {
     data,
     ...(included.length === 0 ? {} : { included }),
@@ -297,17 +294,20 @@ export function toDocument(page: QueryPage, options: DocumentOptions = {}): Json
 /** The refs that the shared records of a page point at, each one time. */
 export function refsOf(records: readonly RecordFields[]): RecordRef[] {
   const refs = new Map<string, RecordRef>()
-  for (const record of records) {
-    if (!record.shared) continue
-    const fields = record.shared as unknown as Record<string, unknown>
-    for (const name of SHARED_REF_FIELDS[record.shared.type]) {
-      const value = fields[name]
-      for (const ref of isArray(value) ? value : [value]) {
-        if (isRecordRef(ref)) refs.set(resourceId(ref), ref)
-      }
-    }
+  for (const { shared } of records) {
+    for (const ref of shared ? sharedRefs(shared) : []) refs.set(resourceId(ref), ref)
   }
   return [...refs.values()]
+}
+
+function sharedRefs(shared: NonNullable<RecordFields['shared']>): RecordRef[] {
+  const fields = shared as unknown as Record<string, unknown>
+  return SHARED_REF_FIELDS[shared.type]
+    .flatMap(name => {
+      const value = fields[name]
+      return isArray(value) ? value : [value]
+    })
+    .filter(isRecordRef)
 }
 
 /** The id of the resource of a link. */
