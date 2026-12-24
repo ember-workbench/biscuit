@@ -37,6 +37,19 @@ const OUTCOMES: Readonly<Record<Approval['state'], string>> = {
   failed: 'Approved, but the action failed.',
 }
 
+/**
+ * What an error of an approve says about the action. Only a 4xx answer proves that the action
+ * did not run. `REFUSED` does not: another person can have approved it first. With a 5xx answer
+ * or no answer, the server can have run the action.
+ */
+function runText(error: unknown): string {
+  const { status, code } = (error ?? {}) as { status?: unknown; code?: unknown }
+  const refused = typeof status === 'number' && status >= 400 && status < 500
+  return refused && code !== 'REFUSED'
+    ? 'The action did not run.'
+    : 'The action can have run: check it before you try again.'
+}
+
 let uid = 0
 
 export class BiscuitApprovalCard extends Component<BiscuitApprovalCardSignature> {
@@ -149,7 +162,7 @@ export class BiscuitApprovalCard extends Component<BiscuitApprovalCardSignature>
     } catch (error) {
       this.error =
         kind === 'approve'
-          ? `Could not approve. The action did not run. ${errorText(error)}`
+          ? `Could not approve. ${runText(error)} ${errorText(error)}`
           : `Could not reject. ${errorText(error)}`
     } finally {
       this.inFlight = false
