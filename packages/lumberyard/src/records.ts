@@ -265,7 +265,7 @@ export function documentToRecord(document: Resource, options: RecordOptions = {}
       type: 'work-item',
       title,
       kind: 'note',
-      state: NOTE_STATES[status] ?? 'open',
+      state: Object.hasOwn(NOTE_STATES, status) ? NOTE_STATES[status] : 'open',
       stateLabel: status,
       ...(owner ? { author: ref('user', owner) } : {}),
       ...(group ? { labels: [group] } : {}),
