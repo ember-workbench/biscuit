@@ -1,5 +1,13 @@
 // Checks of the shapes that a connector gives the runtime: records and changes.
-import { isArray, isBoolean, isFunction, isPlainObject, isString } from '@sindresorhus/is'
+import {
+  isArray,
+  isBoolean,
+  isFunction,
+  isInfinite,
+  isNan,
+  isPlainObject,
+  isString,
+} from '@sindresorhus/is'
 import type { Connector, SharedType } from '@biscuit-ts/core'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/
@@ -53,7 +61,7 @@ function changesInJson(value: unknown): boolean {
   if (isArray(value)) return value.some(item => item === undefined || changesInJson(item))
   if (isPlainObject(value)) return Object.values(value).some(changesInJson)
   if (value instanceof Date || value instanceof Map || value instanceof Set) return true
-  return isFunction(value) || (typeof value === 'number' && !Number.isFinite(value))
+  return isFunction(value) || isNan(value) || isInfinite(value)
 }
 
 function sharedProblems(shared: unknown): string[] {

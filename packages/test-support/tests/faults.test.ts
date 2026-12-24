@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { fakeService, holdsSecret, recordProblems } from '../src/index.js'
 
 const BASE = 'https://api.widgets.test/v1'
-const connector = { id: 'widgets', types: [{ name: 'item' }] }
+const connector = { id: 'widgets', types: [{ name: 'item', title: 'Item' }] }
 const data = (value: unknown) =>
   recordProblems({ connector: 'widgets', type: 'item', id: '1', data: value }, connector)
 
