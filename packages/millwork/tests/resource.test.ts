@@ -3,7 +3,7 @@ import {
   nativeResource as dovetailNative,
   sharedResource as dovetailShared,
 } from '@biscuit-ts/dovetail'
-import type { MirrorRecord, SharedRecord, WorkItem } from '@biscuit-ts/core'
+import type { MirrorRecord, SharedRecord, Thread, WorkItem } from '@biscuit-ts/core'
 import { describe, expect, test } from 'vitest'
 
 import {
@@ -95,6 +95,13 @@ describe('the shared resource', () => {
       // The resource of the live feed gets the same relationships.
       if (live) expect(normalizeResource(live, { sharedTypeOf })).toEqual(own)
     }
+  })
+
+  test('a shared record with no title keeps the title of the record, as in the live feed', () => {
+    const { title: _title, ...shared } = threadRecord.shared as Thread
+    const record = stored({ ...threadRecord, shared })
+    expect(sharedResource(record)?.attributes?.['title']).toBe('Deploy on Friday?')
+    expect(sharedResource(record)?.attributes).toEqual(dovetailShared(record)?.attributes)
   })
 
   test('an instance of a series points at the main event, as in the live feed', () => {

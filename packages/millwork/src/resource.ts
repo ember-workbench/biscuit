@@ -205,9 +205,10 @@ export function sharedResource(
   const { type, ...fields } = shared
   // An absent optional field is `null`, as in the live feed: a merge then clears the old value.
   const absent = Object.fromEntries(SHARED_OPTIONAL_FIELDS[type].map(name => [name, null]))
+  // The `title` of the record stays when the shared record has none.
   const attributes: Record<string, Json> = {
-    ...common(record),
     ...absent,
+    ...common(record),
     ...(JSON.parse(JSON.stringify(fields)) as Record<string, Json>),
     connector: record.connector,
     nativeType: record.type,
