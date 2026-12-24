@@ -52,7 +52,8 @@ const CODE_TEXT: Readonly<Record<string, string>> = {
   INVALID_INPUT: 'The input of the call was not valid. Nothing ran.',
 }
 
-const codeText = (code: string): string => CODE_TEXT[code] ?? 'The call failed.'
+const codeText = (code: string): string =>
+  (Object.hasOwn(CODE_TEXT, code) ? CODE_TEXT[code] : undefined) ?? 'The call failed.'
 
 /** A value as plain text fields, closed until a person opens it. */
 const PlainOutput: TOC<{ Args: { value: unknown; label?: string } }> = <template>
