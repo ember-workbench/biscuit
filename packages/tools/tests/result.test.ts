@@ -1,8 +1,6 @@
-import { BiscuitError, UNTRUSTED_NOTICE, type Approval } from '@biscuit-ts/core'
 import { describe, expect, it } from 'vitest'
-import { errorResult, sanitizeOutput } from '../src/index.js'
-import { byteLength, contentResult, pendingResult, plainResult } from '../src/result.js'
-import { compactSchema, objectSchema } from '../src/schema.js'
+import { sanitizeOutput } from '../src/index.js'
+import { contentResult, plainResult } from '../src/result.js'
 
 describe('sanitizeOutput', () => {
   it('keeps an object that is in the output more than one time', () => {
@@ -23,5 +21,13 @@ describe('sanitizeOutput', () => {
       '1970-01-01T00:00:00.000Z',
       null,
     ])
+  })
+})
+
+describe('a limit that is shorter than the marker', () => {
+  it('gives no data, and it does not run for ever', () => {
+    const options = { maxResultBytes: 10, redact: true }
+    expect(contentResult('x'.repeat(100), options).structured['data']).toBe('')
+    expect(plainResult({ text: 'x'.repeat(100) }, options).structured['partial']).toBe('')
   })
 })

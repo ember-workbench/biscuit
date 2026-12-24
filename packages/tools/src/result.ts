@@ -100,8 +100,10 @@ function finish(
 }
 
 function cutToBytes(text: string, bytes: number): string {
-  let cut = text.slice(0, Math.max(0, bytes))
-  while (byteLength(cut) > bytes) cut = cut.slice(0, Math.floor(cut.length * 0.9))
+  // The marker alone can be longer than the limit: then no byte is left, and not less than none.
+  const most = Math.max(0, bytes)
+  let cut = text.slice(0, most)
+  while (byteLength(cut) > most) cut = cut.slice(0, Math.floor(cut.length * 0.9))
   return cut
 }
 
