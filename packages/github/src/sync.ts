@@ -27,6 +27,7 @@ import {
   type GithubReview,
   type GithubUser,
 } from './mapping.js'
+import { isoAt } from './time.js'
 
 /** The default of the setting `backfillDays`. */
 export const DEFAULT_BACKFILL_DAYS = 90
@@ -97,8 +98,8 @@ function parseCursor(cursor: string | undefined, resource: string): Record<strin
 function backfillStart(context: SyncContext, now: Date): string | undefined {
   const setting = context.settings['backfillDays']
   const days = isNumber(setting) && setting >= 0 ? setting : DEFAULT_BACKFILL_DAYS
-  // 0: no limit. The whole history is read.
-  return days === 0 ? undefined : new Date(now.getTime() - days * 86_400_000).toISOString()
+  // 0: no limit. The whole history is read. So is it for a time before the first date.
+  return days === 0 ? undefined : isoAt(now.getTime() - days * 86_400_000)
 }
 
 /** One page of the repositories of the connection. */

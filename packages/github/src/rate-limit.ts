@@ -1,4 +1,10 @@
 import type { RateLimit, ResponseClass } from '@biscuit-ts/core'
+import { isoAt } from './time.js'
+
+function resetAt(ms: number | undefined): { resetAt?: string } {
+  const time = ms === undefined ? undefined : isoAt(ms)
+  return time ? { resetAt: time } : {}
+}
 
 function integer(value: string | null): number | undefined {
   if (value === null || value.trim() === '') return undefined
@@ -26,14 +32,14 @@ export function githubRateLimit(
     return {
       ...(limit === undefined ? {} : { limit }),
       remaining: 0,
-      resetAt: new Date(now.getTime() + Math.max(0, retryAfter) * 1000).toISOString(),
+      ...resetAt(now.getTime() + Math.max(0, retryAfter) * 1000),
     }
   }
   if (limit === undefined && remaining === undefined && reset === undefined) return undefined
   return {
     ...(limit === undefined ? {} : { limit }),
     ...(remaining === undefined ? {} : { remaining }),
-    ...(reset === undefined ? {} : { resetAt: new Date(reset * 1000).toISOString() }),
+    ...resetAt(reset === undefined ? undefined : reset * 1000),
   }
 }
 
@@ -62,6 +68,6 @@ export function githubClassify(response: {
   const reset = integer(headers.get('x-ratelimit-reset'))
   return {
     kind: 'rate-limited',
-    ...(reset === undefined ? {} : { resetAt: new Date(reset * 1000).toISOString() }),
+    ...resetAt(reset === undefined ? undefined : reset * 1000),
   }
 }

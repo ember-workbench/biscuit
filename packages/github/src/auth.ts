@@ -13,6 +13,7 @@ import {
   type TokenSpec,
 } from '@biscuit-ts/core'
 import { githubHosts, hostsFor, type GithubHosts } from './hosts.js'
+import { isoAt } from './time.js'
 
 export interface GithubAuthOptions {
   /** The address of a GitHub Enterprise Server. Default: github.com. */
@@ -111,26 +112,28 @@ function userCredentials(token: Dict, now: Date, previous?: Credentials): Creden
       status: 400,
     })
   }
-  const seconds = Number(token['expires_in'])
-  const refreshSeconds = Number(token['refresh_token_expires_in'])
+  const expiresAt = endOf(token['expires_in'], now)
+  const refreshTokenExpiresAt = endOf(token['refresh_token_expires_in'], now)
   const refreshToken = isNonEmptyString(token['refresh_token'])
     ? token['refresh_token']
     : previous?.refreshToken
   const extra = {
     ...previous?.extra,
-    ...(Number.isFinite(refreshSeconds) && refreshSeconds > 0
-      ? { refreshTokenExpiresAt: new Date(now.getTime() + refreshSeconds * 1000).toISOString() }
-      : {}),
+    ...(refreshTokenExpiresAt ? { refreshTokenExpiresAt } : {}),
   }
   return {
     accessToken: token['access_token'],
     ...(refreshToken ? { refreshToken } : {}),
-    ...(Number.isFinite(seconds) && seconds > 0
-      ? { expiresAt: new Date(now.getTime() + seconds * 1000).toISOString() }
-      : {}),
+    ...(expiresAt ? { expiresAt } : {}),
     tokenType: isNonEmptyString(token['token_type']) ? token['token_type'] : 'bearer',
     ...(Object.keys(extra).length > 0 ? { extra } : {}),
   }
+}
+
+/** The end of a life in seconds. `undefined`: GitHub gave no life, or no date can hold it. */
+function endOf(seconds: unknown, now: Date): string | undefined {
+  const life = Number(seconds)
+  return life > 0 ? isoAt(now.getTime() + life * 1000) : undefined
 }
 
 function oauthSpec(options: GithubAuthOptions): OAuth2Spec {

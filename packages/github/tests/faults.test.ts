@@ -1,0 +1,40 @@
+import { inspect } from 'node:util'
+import { isBiscuitError, type AuthContext, type OAuth2Spec, type TokenSpec } from '@biscuit-ts/core'
+import { harness, reply } from '@biscuit-ts/test-support'
+import { describe, expect, it } from 'vitest'
+import { AUTH_INDEX, githubClassify, githubConnector, githubRateLimit } from '../src/base.js'
+import { installConnection, smallGithub } from './helpers.js'
+
+const now = () => new Date('2026-12-11T00:00:00Z')
+const connector = githubConnector({ actions: [], now })
+/** A count of seconds that no JavaScript date can hold. */
+const HUGE = '1e30'
+
+describe('a time that no date can hold', () => {
+  it('is a rate limit with no time', () => {
+    const wait = new Headers({ 'retry-after': HUGE })
+    expect(githubRateLimit({ status: 429, headers: wait }, now())).toEqual({ remaining: 0 })
+    const reset = new Headers({ 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': HUGE })
+    expect(githubRateLimit({ status: 200, headers: reset }, now())).toEqual({ remaining: 0 })
+    expect(githubClassify({ status: 403, headers: reset })).toEqual({ kind: 'rate-limited' })
+  })
+
+  it('is a token with no expiry', () => {
+    const spec = connector.auth[AUTH_INDEX.oauth] as OAuth2Spec
+    const token = { access_token: 'x', expires_in: HUGE, refresh_token_expires_in: HUGE }
+    expect(spec.credentials?.(token)).toEqual({ accessToken: 'x', tokenType: 'bearer' })
+  })
+
+  it('is a backfill of the whole history', async () => {
+    const h = await harness(connector, {
+      connection: installConnection,
+      settings: { backfillDays: 1e12 },
+      routes: smallGithub,
+      now,
+    })
+    const run = await h.sync('issues')
+    expect(run.done).toBe(true)
+    const [first] = h.service.requestsTo('GET', '/repos/{owner}/{repo}/issues')
+    expect(first?.query.has('since')).toBe(false)
+  })
+})
