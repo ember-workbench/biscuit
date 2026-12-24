@@ -41,7 +41,7 @@ describe('userToRecord', () => {
   it('uses the name, then the login, then the id as the title', () => {
     expect(
       userToRecord(item('user', { login: 'ana', name: 'Ana', avatarUrl: 'https://a' })),
-    ).toEqual({
+    ).toStrictEqual({
       connector: 'lumberyard',
       type: 'user',
       id: '1',
@@ -53,7 +53,7 @@ describe('userToRecord', () => {
     expect(userToRecord(item('user', { login: 'ana', name: '' })).title).toBe('ana')
     expect(
       userToRecord({ ...item('user', { login: 1, name: 2, avatarUrl: 3 }), id: 'agent:bot' }),
-    ).toEqual({
+    ).toStrictEqual({
       connector: 'lumberyard',
       type: 'user',
       id: 'agent:bot',
@@ -79,7 +79,7 @@ describe('threadToRecord', () => {
     ]
     const people = { author: one('user', 'u1'), resolvedBy: one('user', 'u2') }
     const title = `Comment on “${'word '.repeat(20).slice(0, 79)}…”`
-    expect(threadToRecord(item('comment-thread', attributes, people), comments, APP)).toEqual({
+    expect(threadToRecord(item('comment-thread', attributes, people), comments, APP)).toStrictEqual({
       connector: 'lumberyard',
       type: 'thread',
       id: '1',
@@ -104,7 +104,7 @@ describe('threadToRecord', () => {
     const record = threadToRecord(
       item('comment-thread', { page: 1, anchor: 'x', state: null, createdAt: 'x' }, { author: 1 }),
     )
-    expect(record).toEqual({
+    expect(record).toStrictEqual({
       connector: 'lumberyard',
       type: 'thread',
       id: '1',
@@ -138,7 +138,7 @@ describe('commentToRecord', () => {
       deleted: true,
     }
     const links = { thread: one('comment-thread', 't1'), author: one('user', 'u1') }
-    expect(commentToRecord(item('comment', attributes, links), 'home', APP)).toEqual({
+    expect(commentToRecord(item('comment', attributes, links), 'home', APP)).toStrictEqual({
       connector: 'lumberyard',
       type: 'comment',
       id: '1',
@@ -159,7 +159,7 @@ describe('commentToRecord', () => {
   })
 
   it('leaves out what an empty comment does not have', () => {
-    expect(commentToRecord(item('comment', { body: 1, deleted: 'yes' }), undefined)).toEqual({
+    expect(commentToRecord(item('comment', { body: 1, deleted: 'yes' }), undefined)).toStrictEqual({
       connector: 'lumberyard',
       type: 'comment',
       id: '1',
@@ -204,7 +204,7 @@ describe('documentToRecord', () => {
       updatedAt: '2026-01-02T00:00:00Z',
     }
     const note = item('document', attributes, { owner: one('user', 'u1') })
-    expect(documentToRecord(note, APP)).toEqual({
+    expect(documentToRecord(note, APP)).toStrictEqual({
       connector: 'lumberyard',
       type: 'document',
       id: '1',
@@ -229,7 +229,7 @@ describe('documentToRecord', () => {
 
   it('leaves out what an empty note does not have', () => {
     const attributes = { title: '', project: 1, group: 2, status: 3, publish: 4 }
-    expect(documentToRecord(item('document', attributes))).toEqual({
+    expect(documentToRecord(item('document', attributes))).toStrictEqual({
       connector: 'lumberyard',
       type: 'document',
       id: '1',
@@ -272,7 +272,7 @@ describe('rateLimit', () => {
   })
 
   it('reads a date, and ignores the header of another status', () => {
-    expect(at('Fri, 02 Jan 2026 00:00:00 GMT')).toEqual({
+    expect(at('Fri, 02 Jan 2026 00:00:00 GMT')).toStrictEqual({
       remaining: 0,
       resetAt: '2026-01-02T00:00:00.000Z',
     })
