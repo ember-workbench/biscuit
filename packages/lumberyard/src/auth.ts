@@ -41,7 +41,7 @@ export function normalizeBaseUrl(value: string): string {
       'Lumberyard: the setting `baseUrl` must be an http or https URL.',
     )
   }
-  if (url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '') {
+  if ([url.username, url.password, url.search, url.hash].some(part => part !== '')) {
     throw new BiscuitError(
       'CONFIG',
       'Lumberyard: the setting `baseUrl` must have no user, password, query or fragment.',
@@ -70,7 +70,13 @@ export function baseUrlOf(connection: Connection): string {
   return value
 }
 
-async function identify(context: AuthContext, credentials: Credentials): Promise<Identity> {
+/** The settings of a connection, checked. */
+interface Target {
+  readonly baseUrl: string
+  readonly org?: string
+}
+
+function targetOf(context: AuthContext, credentials: Credentials): Target {
   const settings = context.settings as LumberyardSettings & Readonly<Record<string, Json>>
   const rawBase = text(credentials.extra?.baseUrl) ?? text(settings.baseUrl)
   if (!rawBase) {
@@ -84,51 +90,65 @@ async function identify(context: AuthContext, credentials: Credentials): Promise
   if (org !== undefined && !SLUG.test(org)) {
     throw new BiscuitError('CONFIG', 'Lumberyard: the setting `org` is not a team slug.')
   }
-  if (!credentials.accessToken) {
-    throw new BiscuitError('INVALID_INPUT', 'Lumberyard: the token is missing.')
-  }
+  return { baseUrl, org }
+}
 
-  // No route says who a token is: `GET /api/me` needs a browser session. A list that only a
-  // reader gets proves the token: 401 means that the server does not know it.
+/**
+ * Checks the token. No route says who a token is: `GET /api/me` needs a browser session. A list
+ * that only a reader gets proves the token: 401 means that the server does not know it.
+ */
+async function proveToken(context: AuthContext, baseUrl: string, token: string): Promise<void> {
   let response: Response
   try {
     response = await context.fetch(`${baseUrl}/api/documents`, {
-      headers: {
-        accept: 'application/vnd.api+json',
-        authorization: `Bearer ${credentials.accessToken}`,
-      },
+      headers: { accept: 'application/vnd.api+json', authorization: `Bearer ${token}` },
     })
   } catch {
     throw new BiscuitError('UPSTREAM', 'Lumberyard: GET /api/documents got no response.')
   }
-  if (response.status === 401 || response.status === 403) {
+  const { status } = response
+  if (status === 401 || status === 403) {
     throw new BiscuitError(
       'NEEDS_REAUTH',
       'Lumberyard: the server refused the token. Add its entry to `KB_API_TOKENS` of the server.',
-      { status: response.status },
+      { status },
     )
   }
-  const body: unknown = response.ok ? await response.json().catch(() => undefined) : undefined
-  if (!isPlainObject(body) || !isArray(body.data)) {
+  if (!(await isList(response))) {
     throw new BiscuitError(
       'UPSTREAM',
-      `Lumberyard: GET /api/documents answered ${response.status}, or not a JSON:API list. Check the setting \`baseUrl\`.`,
-      { status: response.status },
+      `Lumberyard: GET /api/documents answered ${status}, or not a JSON:API list. Check the setting \`baseUrl\`.`,
+      { status },
     )
   }
+}
 
-  // The name of the knowledge base, from the public index. It is only a label.
-  let name: string | undefined
+async function isList(response: Response): Promise<boolean> {
+  if (!response.ok) return false
+  const body: unknown = await response.json().catch(() => undefined)
+  return isPlainObject(body) && isArray(body.data)
+}
+
+/** The name of the knowledge base, from the public index. It is only a label. */
+async function indexName(context: AuthContext, baseUrl: string): Promise<string | undefined> {
   try {
     const index = await context.fetch(`${baseUrl}/api/index`, {
       headers: { accept: 'application/json' },
     })
     const value: unknown = index.ok ? await index.json() : undefined
-    if (isPlainObject(value)) name = text(value.name)
+    return isPlainObject(value) ? text(value.name) : undefined
   } catch {
-    name = undefined
+    return undefined
   }
+}
 
+async function identify(context: AuthContext, credentials: Credentials): Promise<Identity> {
+  const { baseUrl, org } = targetOf(context, credentials)
+  if (!credentials.accessToken) {
+    throw new BiscuitError('INVALID_INPUT', 'Lumberyard: the token is missing.')
+  }
+  await proveToken(context, baseUrl, credentials.accessToken)
+  const name = await indexName(context, baseUrl)
   const { host } = new URL(baseUrl)
   return {
     account: host,
