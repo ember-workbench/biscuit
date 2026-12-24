@@ -13,7 +13,7 @@ import { lifecycleAt } from '@biscuit-ts/worker/lifecycle'
 import type BiscuitService from '../services/biscuit.ts'
 import { connectReturn, errorText, kindLabel, safeUrl, statusLabel } from '../format.ts'
 import { focusWhen } from './focus.ts'
-import { LoadError } from './load-error.gts'
+import { LoadError } from '../load-error.gts'
 
 interface AuthView {
   readonly key: string

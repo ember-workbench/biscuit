@@ -22,7 +22,7 @@ import {
   type SyncRow,
 } from '../format.ts'
 import { formatTime } from './focus.ts'
-import { LoadError } from './load-error.gts'
+import { LoadError } from '../load-error.gts'
 
 export interface BiscuitSyncStatusSignature {
   Element: HTMLElement

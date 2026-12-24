@@ -3,7 +3,7 @@ import Component from '@glimmer/component'
 import type { Approval } from '@biscuit-ts/core'
 import { approvals, type ApprovalsResource } from '../resources.ts'
 import { BiscuitApprovalCard } from './approval-card.gts'
-import { LoadError } from './load-error.gts'
+import { LoadError } from '../load-error.gts'
 
 export interface BiscuitApprovalsSignature {
   Element: HTMLElement
