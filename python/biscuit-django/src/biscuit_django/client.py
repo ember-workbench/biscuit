@@ -285,6 +285,13 @@ def run_result(body: object) -> RunResult:
     raise InvalidResponseError("The run answer has no known status, or no approval.")
 
 
+def _part(body: object, name: str) -> Any:
+    """One value of a JSON answer that the route promises."""
+    if not isinstance(body, dict) or name not in body:
+        raise InvalidResponseError(f"The answer of the Biscuit server has no `{name}`.")
+    return body[name]
+
+
 class _Resource:
     def __init__(self, transport: _Transport) -> None:
         self._transport = transport
@@ -296,7 +303,7 @@ class Connectors(_Resource):
 
     def list(self) -> list[ConnectorSummary]:
         """Each connector of the server."""
-        return cast("list[ConnectorSummary]", self._call("listConnectors")["connectors"])
+        return cast("list[ConnectorSummary]", _part(self._call("listConnectors"), "connectors"))
 
 
 class Actions(_Resource):
@@ -335,13 +342,13 @@ class Actions(_Resource):
             page = self.list(
                 connector=connector, risk=risk, search=search, limit=limit, cursor=cursor
             )
-            yield from page["actions"]
+            yield from _part(page, "actions")
             cursor = page.get("cursor")
             if cursor is None:
                 return
 
     def get(self, name: str) -> ActionMeta:
-        return cast(ActionMeta, self._call("getAction", {"name": name})["action"])
+        return cast(ActionMeta, _part(self._call("getAction", {"name": name}), "action"))
 
     def run(
         self, name: str, input: object | None = None, *, connection_id: str | None = None
@@ -360,12 +367,12 @@ class Records(_Resource):
     def get(self, ref: RecordRef) -> StoredRecord | None:
         """The record, or ``None`` when it is not there or the caller cannot see it."""
         try:
-            return cast(StoredRecord, self._call("getRecord", _ref(ref))["record"])
+            return cast(StoredRecord, _part(self._call("getRecord", _ref(ref)), "record"))
         except NotFoundError:
             return None
 
     def links(self, ref: RecordRef) -> list[Link]:
-        return cast("list[Link]", self._call("getRecordLinks", _ref(ref))["links"])
+        return cast("list[Link]", _part(self._call("getRecordLinks", _ref(ref)), "links"))
 
 
 def _ref(ref: Mapping[str, object]) -> dict[str, object]:
@@ -380,18 +387,18 @@ class Approvals(_Resource):
 
     def list(self, *, state: ApprovalState | None = None) -> list[Approval]:
         found = self._call("listApprovals", query={"state": state})
-        return cast("list[Approval]", found["approvals"])
+        return cast("list[Approval]", _part(found, "approvals"))
 
     def get(self, id: str) -> Approval:
-        return cast(Approval, self._call("getApproval", {"id": id})["approval"])
+        return cast(Approval, _part(self._call("getApproval", {"id": id}), "approval"))
 
     def approve(self, id: str) -> Approval:
         """The server needs ``canApprove`` to be true for the caller."""
-        return cast(Approval, self._call("approveApproval", {"id": id})["approval"])
+        return cast(Approval, _part(self._call("approveApproval", {"id": id}), "approval"))
 
     def reject(self, id: str, reason: str | None = None) -> Approval:
         found = self._call("rejectApproval", {"id": id}, body=_compact(reason=reason))
-        return cast(Approval, found["approval"])
+        return cast(Approval, _part(found, "approval"))
 
 
 class Connections(_Resource):
@@ -399,7 +406,7 @@ class Connections(_Resource):
 
     def list(self, *, connector: str | None = None) -> list[Connection]:
         found = self._call("listConnections", query={"connector": connector})
-        return cast("list[Connection]", found["connections"])
+        return cast("list[Connection]", _part(found, "connections"))
 
     def get(self, id: str) -> ConnectionDetail:
         """``{"connection": {...}, "sync": [...]}``."""
@@ -442,7 +449,7 @@ class Connections(_Resource):
         """
         body = _compact(token=token, kind=kind, extra=extra, settings=settings)
         found = self._call("createConnectionWithToken", {"connector": connector}, body=body)
-        return cast(Connection, found["connection"])
+        return cast(Connection, _part(found, "connection"))
 
     def remove(self, id: str) -> None:
         self._call("removeConnection", {"id": id})

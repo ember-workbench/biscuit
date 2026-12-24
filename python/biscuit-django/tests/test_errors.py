@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import socket
 import threading
 from datetime import UTC, datetime
@@ -142,6 +143,15 @@ def test_a_redirect_is_not_followed(client: BiscuitClient, stub: StubServer) -> 
         client.health()
     assert caught.value.status == 302
     assert [r.operation for r in stub.requests] == ["health"]
+
+
+@pytest.mark.parametrize("body", [{}, {"action": []}, [], "text", None])
+def test_a_2xx_with_no_value_of_the_route_is_refused(
+    client: BiscuitClient, stub: StubServer, body: object
+) -> None:
+    stub.answer("listConnectors", 200, json.dumps(body))
+    with pytest.raises(InvalidResponseError, match="connectors"):
+        client.connectors.list()
 
 
 def cut_answer(status: str) -> tuple[str, threading.Thread]:
