@@ -94,7 +94,9 @@ function backfillStart(settings: Readonly<Record<string, Json>>): string | undef
   const value = setting(settings, 'backfillDays')
   const days = is.number(value) && Number.isFinite(value) ? value : DEFAULT_BACKFILL_DAYS
   if (days <= 0) return undefined
-  return new Date(Date.now() - days * 86_400_000).toISOString()
+  const start = new Date(Date.now() - days * 86_400_000)
+  // Before the first date that JavaScript has, there is nothing to leave out.
+  return Number.isNaN(start.getTime()) ? undefined : start.toISOString()
 }
 
 function later(a: string | undefined, b: string | undefined): string | undefined {

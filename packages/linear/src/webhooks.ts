@@ -104,7 +104,8 @@ export const WEBHOOK_TYPES: readonly string[] = Object.keys(HANDLERS)
  * An event of another type, or with no `data.id`, gives no change.
  */
 export function webhookChanges(payload: Readonly<Record<string, unknown>>): Change[] {
-  const handler = is.string(payload['type']) ? HANDLERS[payload['type']] : undefined
+  const { type } = payload
+  const handler = is.string(type) && Object.hasOwn(HANDLERS, type) ? HANDLERS[type] : undefined
   const data = payload['data']
   if (!handler || !is.plainObject(data) || !is.nonEmptyString(data['id'])) return []
   if (payload['action'] === UNVERIFIED.webhookActions.remove) {
