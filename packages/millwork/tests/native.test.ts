@@ -469,7 +469,14 @@ describe('nativeSchema: each form of a JSON Schema', () => {
       expect(read(schema), JSON.stringify(schema)).toEqual([])
     }
     // The three fields of the record win over native fields with the same name.
-    expect(read({ properties: { url: object, title: {}, updatedAt: {}, f: {} } })).toHaveLength(1)
+    const own = { properties: { url: object, title: {}, updatedAt: {}, f: {} } }
+    expect(read(own)).toHaveLength(1)
+    const names = fieldsOf(nativeSchema('forms', { name: 'own', schema: own })).map(
+      ({ name }) => name,
+    )
+    for (const name of ['url', 'title', 'updatedAt']) {
+      expect(names.filter(other => other === name)).toEqual([name])
+    }
   })
 
   test('nativeSchemas gives the codec and the samples to each type', () => {

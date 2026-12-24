@@ -128,6 +128,8 @@ describe('biscuitHandler with no store', () => {
       'c2',
     )
     const native = await answer(queryUrl({ type: 'message' }))
+    expect(queries).toEqual([{ type: 'message' }])
+    expect(native).not.toHaveProperty('included')
     expect(ids(native.data)).toEqual(['biscuit-acme-message/m1', 'biscuit-acme-message/m2'])
     expect(native.links).toEqual({ next: queryUrl({ type: 'message', cursor: 'c2' }) })
     const query = { type: 'message', shared: true }
@@ -157,6 +159,27 @@ describe('biscuitHandler with no store', () => {
     }
     expect(await typeOf({})).toBe('biscuit-person')
     expect(await typeOf({ sharedTypeOf: () => 'repo' })).toBe('biscuit-repo')
+  })
+
+  test('learns the shared type of a ref from each record that it reads', async () => {
+    const team = record('user', 'ada', { shared: { type: 'repo', name: 'ada' } })
+    const typeAfter = async (url: string) => {
+      const { answer } = setup([message('m1', 'ada'), team])
+      const before = await answer(recordUrl(refTo('message', 'm1')))
+      await answer(url)
+      const after = await answer(recordUrl(refTo('message', 'm1')))
+      return [before, after].map(({ data }) => {
+        const { relationships } = data as unknown as JsonApiResource
+        return (relationships?.['authorRecord']?.data as { type: string }).type
+      })
+    }
+    for (const url of [
+      recordUrl(refTo('user', 'ada')),
+      queryUrl({ type: 'user' }),
+      recordsUrl([refTo('user', 'ada')]),
+    ]) {
+      expect(await typeAfter(url), url).toEqual(['biscuit-person', 'biscuit-repo'])
+    }
   })
 
   test('gives the links', async () => {
