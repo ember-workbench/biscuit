@@ -1,6 +1,6 @@
 import { harness } from '@biscuit-ts/test-support'
 import { expect, it } from 'vitest'
-import { benchdog } from '../src/index.js'
+import { benchdog, rateLimit } from '../src/index.js'
 import { BASE_URL, benchdogRoutes, entry, world } from './fake-benchdog.js'
 
 async function setup() {
@@ -32,4 +32,9 @@ it.each(['flags', 'audit'])('%s: backfills an environment named constructor', as
   const run = await h.sync(name)
   expect(run.records).toHaveLength(1)
   expect(JSON.parse(run.pages.at(-1)?.nextPoll ?? '{}').seqs).toEqual({ constructor: 1 })
+})
+
+it('reads a Retry-After that no date can hold', () => {
+  const headers = new Headers({ 'retry-after': '1e20' })
+  expect(rateLimit({ status: 429, headers })).toEqual({ remaining: 0 })
 })
