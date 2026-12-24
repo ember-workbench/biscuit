@@ -79,6 +79,61 @@ async function all(
   throw new Error('The query never ended.')
 }
 
+/** Two issues and one pull request, for the tests of `query`. */
+const githubChanges = (): Change[] => [
+  upsert(
+    issue('1', {
+      shared: { type: 'work-item', title: 'Issue 1', state: 'open', kind: 'issue' },
+    }),
+  ),
+  upsert(
+    issue('2', {
+      data: { number: 2, state: 'closed', user: { login: 'grace' }, labels: ['bug', 'p1'] },
+      shared: { type: 'work-item', title: 'Issue 2', state: 'done', kind: 'issue' },
+      scope: 'acme/site',
+    }),
+  ),
+  upsert({
+    connector: 'github',
+    type: 'pull_request',
+    id: '3',
+    data: { number: 3, state: 'open', user: { login: 'ada' }, draft: true },
+    title: 'Pull request 3',
+    updatedAt: at(3),
+    scope: 'acme/app',
+    shared: {
+      type: 'work-item',
+      title: 'Pull request 3',
+      state: 'open',
+      kind: 'pull-request',
+    },
+  }),
+]
+
+/** Two messages in two channels, for the tests of `query`. */
+const slackChanges = (): Change[] => [
+  upsert({
+    connector: 'slack',
+    type: 'message',
+    id: 'm1',
+    data: { channel: 'C1', user: 'U1' },
+    text: 'Please look at issue 1',
+    updatedAt: at(4),
+    scope: 'C1',
+    shared: { type: 'message', body: 'Please look at issue 1' },
+  }),
+  upsert({
+    connector: 'slack',
+    type: 'message',
+    id: 'm2',
+    data: { channel: 'C2', user: 'U2' },
+    text: 'A private note',
+    updatedAt: at(5),
+    scope: 'C2',
+    shared: { type: 'message', body: 'A private note' },
+  }),
+]
+
 export function storeConformance(
   name: string,
   makeStore: () => Promise<Store> | Store,
@@ -358,57 +413,8 @@ export function storeConformance(
       beforeEach(async () => {
         github = await connect(A)
         slack = await connect(A, { connector: 'slack', account: 'T1' })
-        await store.applyChanges(github, [
-          upsert(
-            issue('1', {
-              shared: { type: 'work-item', title: 'Issue 1', state: 'open', kind: 'issue' },
-            }),
-          ),
-          upsert(
-            issue('2', {
-              data: { number: 2, state: 'closed', user: { login: 'grace' }, labels: ['bug', 'p1'] },
-              shared: { type: 'work-item', title: 'Issue 2', state: 'done', kind: 'issue' },
-              scope: 'acme/site',
-            }),
-          ),
-          upsert({
-            connector: 'github',
-            type: 'pull_request',
-            id: '3',
-            data: { number: 3, state: 'open', user: { login: 'ada' }, draft: true },
-            title: 'Pull request 3',
-            updatedAt: at(3),
-            scope: 'acme/app',
-            shared: {
-              type: 'work-item',
-              title: 'Pull request 3',
-              state: 'open',
-              kind: 'pull-request',
-            },
-          }),
-        ])
-        await store.applyChanges(slack, [
-          upsert({
-            connector: 'slack',
-            type: 'message',
-            id: 'm1',
-            data: { channel: 'C1', user: 'U1' },
-            text: 'Please look at issue 1',
-            updatedAt: at(4),
-            scope: 'C1',
-            shared: { type: 'message', body: 'Please look at issue 1' },
-          }),
-          upsert({
-            connector: 'slack',
-            type: 'message',
-            id: 'm2',
-            data: { channel: 'C2', user: 'U2' },
-            text: 'A private note',
-            updatedAt: at(5),
-            scope: 'C2',
-            shared: { type: 'message', body: 'A private note' },
-          }),
-        ])
+        await store.applyChanges(github, githubChanges())
+        await store.applyChanges(slack, slackChanges())
       })
 
       const ids = async (
