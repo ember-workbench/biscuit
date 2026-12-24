@@ -46,6 +46,7 @@ import { isNonEmptyString, isNumber, isPlainObject, isString } from '@sindresorh
 import { BASE_URL, DEFAULT_NOTION_VERSION } from './constants.js'
 import { versionOverride } from './http.js'
 import { dashed } from './ids.js'
+import { isoAt } from './time.js'
 
 export const AUTHORIZE_URL = `${BASE_URL}/oauth/authorize`
 export const TOKEN_URL = `${BASE_URL}/oauth/token`
@@ -87,13 +88,13 @@ export function credentialsOfToken(token: Readonly<Record<string, unknown>>): Cr
   }
   const refreshToken = token['refresh_token']
   const expiresIn = token['expires_in']
+  const expiresAt =
+    isNumber(expiresIn) && expiresIn > 0 ? isoAt(Date.now() + expiresIn * 1000) : undefined
   return {
     accessToken,
     tokenType: 'bearer',
     ...(isNonEmptyString(refreshToken) ? { refreshToken } : {}),
-    ...(isNumber(expiresIn) && expiresIn > 0
-      ? { expiresAt: new Date(Date.now() + expiresIn * 1000).toISOString() }
-      : {}),
+    ...(expiresAt ? { expiresAt } : {}),
   }
 }
 
@@ -139,7 +140,7 @@ async function identifyToken(context: AuthContext, credentials: Credentials): Pr
       status: response.status,
     })
   }
-  const user: unknown = await response.json()
+  const user: unknown = await response.json().catch(() => undefined)
   const bot = isPlainObject(user) ? user['bot'] : undefined
   if (!isPlainObject(user) || !isPlainObject(bot) || !isNonEmptyString(bot['workspace_id'])) {
     throw new BiscuitError('UPSTREAM', 'The Notion bot user has no workspace id.')

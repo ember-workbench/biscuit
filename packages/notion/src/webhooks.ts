@@ -154,6 +154,7 @@ export const webhooks: WebhookSpec = {
   async changes(request, context) {
     const event = payload(request)
     if (!event || !isString(event['type'])) return []
+    if (!Object.hasOwn(WEBHOOK_EVENTS, event['type'])) return []
     const handling = WEBHOOK_EVENTS[event['type']]
     const entity = event['entity']
     if (!handling || handling.op === 'ignore') return []

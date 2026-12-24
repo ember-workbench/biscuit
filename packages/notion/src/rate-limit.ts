@@ -1,4 +1,5 @@
 import type { RateLimit } from '@biscuit-ts/core'
+import { isoAt } from './time.js'
 
 /**
  * Notion sends no `X-RateLimit-*` headers. A 429 has `Retry-After`, in seconds or as an HTTP
@@ -14,7 +15,8 @@ export function rateLimit(
   if (value === null || value.trim() === '') return { remaining: 0 }
   const text = value.trim()
   if (/^\d+(\.\d+)?$/.test(text)) {
-    return { remaining: 0, resetAt: new Date(now().getTime() + Number(text) * 1000).toISOString() }
+    const resetAt = isoAt(now().getTime() + Number(text) * 1000)
+    return { remaining: 0, ...(resetAt ? { resetAt } : {}) }
   }
   const date = Date.parse(text)
   if (Number.isNaN(date)) return { remaining: 0 }

@@ -302,7 +302,8 @@ export function workItemOf(
           property.type === 'status' && property.id !== undefined && property.id === value.id,
       ) ?? dataSource.properties?.[name]
     const group = config?.status?.groups?.find(candidate => candidate.option_ids.includes(optionId))
-    const state = group ? STATUS_GROUPS[group.name.trim().toLowerCase()] : undefined
+    const groupName = group?.name.trim().toLowerCase() ?? ''
+    const state = Object.hasOwn(STATUS_GROUPS, groupName) ? STATUS_GROUPS[groupName] : undefined
     if (!state) continue
     let key: string | undefined
     for (const other of Object.values(page.properties)) {

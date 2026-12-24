@@ -24,6 +24,7 @@ import { isBoolean, isNonEmptyString, isNumber, isPlainObject, isString } from '
 import { DEFAULTS } from './constants.js'
 import { notionHttp } from './http.js'
 import { dashed } from './ids.js'
+import { isoAt } from './time.js'
 import {
   blockText,
   commentPageId,
@@ -299,8 +300,9 @@ async function searchPull(
   let state = parseState<SearchState>(cursor)
   if (state.since === undefined && state.floor === undefined && limits.backfillDays > 0) {
     const now = (options.now ?? (() => new Date()))()
-    const floor = new Date(now.getTime() - limits.backfillDays * 86_400_000).toISOString()
-    state = { ...state, floor }
+    const floor = isoAt(now.getTime() - limits.backfillDays * 86_400_000)
+    // Before the first date that JavaScript has, there is nothing to leave out.
+    if (floor) state = { ...state, floor }
   }
   const response = await http.request<List<SearchResult>>({
     method: 'POST',
