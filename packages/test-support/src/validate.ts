@@ -1,11 +1,20 @@
 // Checks of the shapes that a connector gives the runtime: records and changes.
-import { isArray, isBoolean, isPlainObject, isString } from '@sindresorhus/is'
+import {
+  isArray,
+  isBoolean,
+  isFunction,
+  isInfinite,
+  isNan,
+  isPlainObject,
+  isString,
+} from '@sindresorhus/is'
 import type { Connector, SharedType } from '@biscuit-ts/core'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/
 const SHARED_TYPES = new Set<string>(['person', 'message', 'thread', 'work-item', 'repo', 'event'])
 const WORK_STATES = new Set(['open', 'in-progress', 'done', 'cancelled'])
 const EVENT_STATUSES = new Set(['confirmed', 'tentative', 'cancelled'])
+const TRANSPARENCIES = new Set(['busy', 'free'])
 const ATTENDEE_RESPONSES = new Set(['needs-action', 'accepted', 'declined', 'tentative'])
 const ATTENDEE_ROLES = new Set(['required', 'optional', 'resource'])
 const DATE = /^\d{4}-\d{2}-\d{2}$/
@@ -42,134 +51,174 @@ function isJson(value: unknown): boolean {
     const text = JSON.stringify(value)
     if (text === undefined) return false
     // A value that changes in JSON (a Date, `undefined` in a list) is not plain JSON.
-    return JSON.stringify(JSON.parse(text)) === text && !hasUndefined(value)
+    return JSON.stringify(JSON.parse(text)) === text && !changesInJson(value)
   } catch {
     return false
   }
 }
 
-function hasUndefined(value: unknown): boolean {
-  if (isArray(value)) return value.some(item => item === undefined || hasUndefined(item))
-  if (isPlainObject(value)) return Object.values(value).some(hasUndefined)
-  return value instanceof Date
+/** `true` for a value that JSON drops or writes as another value. A key with no value is good. */
+function changesInJson(value: unknown): boolean {
+  if (isArray(value)) return value.some(item => item === undefined || changesInJson(item))
+  if (isPlainObject(value)) return Object.values(value).some(changesInJson)
+  if (value instanceof Date || value instanceof Map || value instanceof Set) return true
+  return isFunction(value) || isNan(value) || isInfinite(value)
+}
+
+type Shared = Readonly<Record<string, unknown>>
+
+const json = (value: unknown): string => JSON.stringify(value)
+
+/** A field that must have a text. */
+function textProblem(shared: Shared, key: string): string[] {
+  return isString(shared[key]) && shared[key] !== '' ? [] : [`\`shared.${key}\` is missing`]
+}
+
+/** A field that can have an ISO time. */
+function dateProblem(shared: Shared, key: string): string[] {
+  const value = shared[key]
+  if (value === undefined || isIsoDate(value)) return []
+  return [`\`shared.${key}\` must be an ISO time, got ${json(value)}`]
+}
+
+/** A field that can have a record ref. */
+function refProblem(shared: Shared, key: string): string[] {
+  const value = shared[key]
+  return value === undefined || isRef(value) ? [] : [`\`shared.${key}\` must be a record ref`]
+}
+
+/** A field that must have one of the words. */
+function wordProblem(shared: Shared, key: string, words: Set<string>, message: string): string[] {
+  const value = shared[key]
+  return isString(value) && words.has(value) ? [] : [message]
+}
+
+function messageProblems(shared: Shared): string[] {
+  return [
+    ...(isString(shared.body) ? [] : ['`shared.body` is missing']),
+    ...dateProblem(shared, 'sentAt'),
+    ...refProblem(shared, 'author'),
+    ...refProblem(shared, 'thread'),
+  ]
+}
+
+function workItemProblems(shared: Shared): string[] {
+  const { assignees } = shared
+  const state = '`shared.state` must be open, in-progress, done or cancelled'
+  const known = assignees === undefined || (isArray(assignees) && assignees.every(isRef))
+  return [
+    ...textProblem(shared, 'title'),
+    ...textProblem(shared, 'kind'),
+    ...wordProblem(shared, 'state', WORK_STATES, state),
+    ...dateProblem(shared, 'createdAt'),
+    ...dateProblem(shared, 'closedAt'),
+    ...refProblem(shared, 'author'),
+    ...refProblem(shared, 'repo'),
+    ...(known ? [] : ['`shared.assignees` must be a list of record refs']),
+  ]
 }
 
 function sharedProblems(shared: unknown): string[] {
   if (!isPlainObject(shared) || !isString(shared.type) || !SHARED_TYPES.has(shared.type)) {
     return ['`shared.type` must be person, message, thread, work-item, repo or event']
   }
-  const out: string[] = []
-  const text = (key: string): void => {
-    if (!isString(shared[key]) || shared[key] === '') {
-      out.push(`\`shared.${key}\` is missing`)
-    }
+  switch (shared.type) {
+    case 'message':
+      return messageProblems(shared)
+    case 'thread':
+      return [...dateProblem(shared, 'startedAt'), ...refProblem(shared, 'author')]
+    case 'work-item':
+      return workItemProblems(shared)
+    case 'event':
+      return eventProblems(shared)
+    default:
+      // A person or a repo.
+      return textProblem(shared, 'name')
   }
-  const date = (key: string): void => {
-    if (shared[key] !== undefined && !isIsoDate(shared[key])) {
-      out.push(`\`shared.${key}\` must be an ISO time, got ${JSON.stringify(shared[key])}`)
-    }
+}
+
+function eventTimeProblem(shared: Shared, key: string): string[] {
+  if (eventTimeForm(shared[key])) return []
+  return [
+    `\`shared.${key}\` must be an ISO time, a date or a floating time, got ${json(shared[key])}`,
+  ]
+}
+
+/** The start and the end have one form, and an event with dates is an event of whole days. */
+function eventSpanProblems(shared: Shared): string[] {
+  const start = eventTimeForm(shared.start)
+  const end = eventTimeForm(shared.end)
+  const out = [...eventTimeProblem(shared, 'start'), ...eventTimeProblem(shared, 'end')]
+  if (!start || !end) return out
+  if (start !== end) out.push('`shared.start` and `shared.end` must have the same form')
+  if ((shared.allDay === true) !== (start === 'date' && end === 'date')) {
+    out.push('`shared.allDay` is true only when `shared.start` is a date')
   }
-  const ref = (key: string): void => {
-    if (shared[key] !== undefined && !isRef(shared[key])) {
-      out.push(`\`shared.${key}\` must be a record ref`)
-    }
-  }
-  if (shared.type === 'person') text('name')
-  if (shared.type === 'message') {
-    if (!isString(shared.body)) out.push('`shared.body` is missing')
-    date('sentAt')
-    ref('author')
-    ref('thread')
-  }
-  if (shared.type === 'thread') {
-    date('startedAt')
-    ref('author')
-  }
-  if (shared.type === 'work-item') {
-    text('title')
-    text('kind')
-    if (!isString(shared.state) || !WORK_STATES.has(shared.state)) {
-      out.push('`shared.state` must be open, in-progress, done or cancelled')
-    }
-    date('createdAt')
-    date('closedAt')
-    ref('author')
-    ref('repo')
-    if (
-      shared.assignees !== undefined &&
-      !(isArray(shared.assignees) && shared.assignees.every(isRef))
-    ) {
-      out.push('`shared.assignees` must be a list of record refs')
-    }
-  }
-  if (shared.type === 'repo') text('name')
-  if (shared.type === 'event') out.push(...eventProblems(shared))
   return out
 }
 
-function eventProblems(shared: Record<string, unknown>): string[] {
+function isParty(value: unknown): value is Record<string, unknown> {
+  return isPlainObject(value) && (value.person === undefined || isRef(value.person))
+}
+
+function isAttendee(value: unknown): boolean {
+  if (!isParty(value)) return false
+  const { response, role } = value
+  if (!isString(response) || !ATTENDEE_RESPONSES.has(response)) return false
+  return role === undefined || (isString(role) && ATTENDEE_ROLES.has(role))
+}
+
+/** The organizer and the attendees. */
+function partyProblems({ organizer, attendees }: Shared): string[] {
   const out: string[] = []
-  const form = (key: string): string | undefined => {
-    const found = eventTimeForm(shared[key])
-    if (!found) {
-      out.push(
-        `\`shared.${key}\` must be an ISO time, a date or a floating time, got ${JSON.stringify(shared[key])}`,
-      )
-    }
-    return found
-  }
-  const start = form('start')
-  const end = form('end')
-  if (start && end && start !== end)
-    out.push('`shared.start` and `shared.end` must have the same form')
-  if (start && end && (shared.allDay === true) !== (start === 'date' && end === 'date')) {
-    out.push('`shared.allDay` is true only when `shared.start` is a date')
-  }
-  if (shared.occurrenceId !== undefined) form('occurrenceId')
-  if (!isString(shared.status) || !EVENT_STATUSES.has(shared.status)) {
-    out.push('`shared.status` must be confirmed, tentative or cancelled')
-  }
-  if (shared.transparency !== 'busy' && shared.transparency !== 'free') {
-    out.push('`shared.transparency` must be busy or free')
-  }
-  for (const key of ['calendar', 'series']) {
-    if (shared[key] !== undefined && !isRef(shared[key])) {
-      out.push(`\`shared.${key}\` must be a record ref`)
-    }
-  }
-  const isParty = (value: unknown): value is Record<string, unknown> =>
-    isPlainObject(value) && (value.person === undefined || isRef(value.person))
-  if (shared.organizer !== undefined && !isParty(shared.organizer)) {
+  if (organizer !== undefined && !isParty(organizer)) {
     out.push('`shared.organizer.person` must be a record ref')
   }
-  const isAttendee = (value: unknown): boolean =>
-    isParty(value) &&
-    isString(value.response) &&
-    ATTENDEE_RESPONSES.has(value.response) &&
-    (value.role === undefined || (isString(value.role) && ATTENDEE_ROLES.has(value.role)))
-  if (
-    shared.attendees !== undefined &&
-    !(isArray(shared.attendees) && shared.attendees.every(isAttendee))
-  ) {
+  if (attendees !== undefined && !(isArray(attendees) && attendees.every(isAttendee))) {
     out.push('`shared.attendees` must be a list of attendees, each with a `response`')
   }
-  const { recurrence } = shared
-  if (recurrence !== undefined) {
-    if (!isPlainObject(recurrence)) return [...out, '`shared.recurrence` must be an object']
-    if (
-      recurrence.rule !== undefined &&
-      !(isString(recurrence.rule) && recurrence.rule.startsWith('FREQ='))
-    ) {
-      out.push('`shared.recurrence.rule` must be an RFC 5545 rule that starts with `FREQ=`')
-    }
-    for (const key of ['dates', 'exceptions']) {
-      const list = recurrence[key]
-      if (list !== undefined && !(isArray(list) && list.every(eventTimeForm))) {
-        out.push(`\`shared.recurrence.${key}\` must be a list of times in the form of \`start\``)
-      }
+  return out
+}
+
+/** `true` for no rule, and for a rule that starts with its frequency. */
+function isRule(rule: unknown): boolean {
+  return rule === undefined || (isString(rule) && rule.startsWith('FREQ='))
+}
+
+/** `true` for no list, and for a list of times. */
+function areEventTimes(list: unknown): boolean {
+  if (list === undefined) return true
+  return isArray(list) && list.every(item => eventTimeForm(item) !== undefined)
+}
+
+function recurrenceProblems(recurrence: unknown): string[] {
+  if (recurrence === undefined) return []
+  if (!isPlainObject(recurrence)) return ['`shared.recurrence` must be an object']
+  const out: string[] = []
+  if (!isRule(recurrence.rule)) {
+    out.push('`shared.recurrence.rule` must be an RFC 5545 rule that starts with `FREQ=`')
+  }
+  for (const key of ['dates', 'exceptions']) {
+    if (!areEventTimes(recurrence[key])) {
+      out.push(`\`shared.recurrence.${key}\` must be a list of times in the form of \`start\``)
     }
   }
   return out
+}
+
+function eventProblems(shared: Shared): string[] {
+  const status = '`shared.status` must be confirmed, tentative or cancelled'
+  const transparency = '`shared.transparency` must be busy or free'
+  return [
+    ...eventSpanProblems(shared),
+    ...(shared.occurrenceId === undefined ? [] : eventTimeProblem(shared, 'occurrenceId')),
+    ...wordProblem(shared, 'status', EVENT_STATUSES, status),
+    ...wordProblem(shared, 'transparency', TRANSPARENCIES, transparency),
+    ...refProblem(shared, 'calendar'),
+    ...refProblem(shared, 'series'),
+    ...partyProblems(shared),
+    ...recurrenceProblems(shared.recurrence),
+  ]
 }
 
 export interface RecordCheckOptions {
@@ -179,6 +228,101 @@ export interface RecordCheckOptions {
   readonly searchableTypes?: readonly string[]
 }
 
+type Fields = Readonly<Record<string, unknown>>
+type Types = Connector['types']
+
+/** The connector, the id and the type of a record. */
+function identityProblems(
+  record: Fields,
+  connector: Pick<Connector, 'id' | 'types'>,
+  { types }: RecordCheckOptions,
+): string[] {
+  const { id, type } = record
+  const out: string[] = []
+  if (record.connector !== connector.id) {
+    out.push(`\`connector\` must be "${connector.id}", got ${json(record.connector)}`)
+  }
+  if (!isString(id) || id === '') out.push('`id` must be a string that is not empty')
+  return [...out, ...typeProblems(type, connector, types)]
+}
+
+/** The type must be one of the connector, and one of the types that the caller expects. */
+function typeProblems(
+  type: unknown,
+  connector: Pick<Connector, 'types'>,
+  types: readonly string[] | undefined,
+): string[] {
+  if (!isString(type) || !nativeType(connector.types, type)) {
+    return [`\`type\` ${json(type)} is not in \`connector.types\``]
+  }
+  if (!types || types.includes(type)) return []
+  return [`\`type\` "${type}" is not one of ${types.join(', ')}`]
+}
+
+function nativeType(types: Types, name: unknown): Types[number] | undefined {
+  return types.find(type => type.name === name)
+}
+
+function isWebUrl(url: unknown): boolean {
+  return isString(url) && /^https?:\/\/\S+$/.test(url) && URL.canParse(url)
+}
+
+/** The data of a record, and its texts. */
+function contentProblems(record: Fields): string[] {
+  const { data } = record
+  const out = data === undefined || !isJson(data) ? ['`data` must be plain JSON'] : []
+  for (const key of ['text', 'title', 'scope']) {
+    if (record[key] !== undefined && !isString(record[key])) out.push(`\`${key}\` must be a string`)
+  }
+  return out
+}
+
+/** The fields that each record can have. */
+function fieldProblems(record: Fields): string[] {
+  const { url, updatedAt, deleted } = record
+  const out = contentProblems(record)
+  if (url !== undefined && !isWebUrl(url)) {
+    out.push('`url` must be an absolute http or https URL')
+  }
+  if (updatedAt !== undefined && !isIsoDate(updatedAt)) {
+    out.push(`\`updatedAt\` must be an ISO time, got ${json(updatedAt)}`)
+  }
+  if (deleted !== undefined && !isBoolean(deleted)) out.push('`deleted` must be a boolean')
+  return out
+}
+
+/** The shared record must be the one that the native type declares. */
+function declaredProblems({ name, shared }: Types[number], record: Fields): string[] {
+  const type = isPlainObject(record.shared) ? record.shared.type : undefined
+  const out: string[] = []
+  if (shared !== undefined && type !== shared) {
+    const got = type === undefined ? 'no shared record' : `shared type "${String(type)}"`
+    out.push(`the type "${name}" declares \`shared: '${shared}'\`, but the record has ${got}`)
+  }
+  if (shared === undefined && record.shared !== undefined) {
+    out.push(`the type "${name}" declares no shared type, but the record has one`)
+  }
+  return out
+}
+
+/** `true` when a search must find the records of this type. */
+function isSearchable({ name, shared }: Types[number], options: RecordCheckOptions): boolean {
+  return (
+    options.searchableTypes?.includes(name) ??
+    (shared !== undefined && SEARCHABLE_SHARED.includes(shared))
+  )
+}
+
+/** A record that a search must find needs a text. */
+function searchProblems(
+  native: Types[number],
+  { text }: Fields,
+  options: RecordCheckOptions,
+): string[] {
+  if ((isString(text) && text.trim() !== '') || !isSearchable(native, options)) return []
+  return [`\`text\` is missing: the type "${native.name}" is searchable`]
+}
+
 /** Returns what is wrong with a `MirrorRecord` of a connector. Empty: all good. */
 export function recordProblems(
   record: unknown,
@@ -186,56 +330,27 @@ export function recordProblems(
   options: RecordCheckOptions = {},
 ): string[] {
   if (!isPlainObject(record)) return ['the record is not an object']
-  const out: string[] = []
-  if (record.connector !== connector.id) {
-    out.push(`\`connector\` must be "${connector.id}", got ${JSON.stringify(record.connector)}`)
-  }
-  if (!isString(record.id) || record.id === '') out.push('`id` must be a string that is not empty')
-  const native = connector.types.find(type => type.name === record.type)
-  if (!isString(record.type) || !native) {
-    out.push(`\`type\` ${JSON.stringify(record.type)} is not in \`connector.types\``)
-  } else if (options.types && !options.types.includes(record.type)) {
-    out.push(`\`type\` "${record.type}" is not one of ${options.types.join(', ')}`)
-  }
-  if (record.data === undefined || !isJson(record.data)) out.push('`data` must be plain JSON')
-  for (const key of ['text', 'title', 'scope'] as const) {
-    if (record[key] !== undefined && !isString(record[key])) out.push(`\`${key}\` must be a string`)
-  }
-  if (record.url !== undefined) {
-    if (
-      !isString(record.url) ||
-      !/^https?:\/\/\S+$/.test(record.url) ||
-      !URL.canParse(record.url)
-    ) {
-      out.push('`url` must be an absolute http or https URL')
-    }
-  }
-  if (record.updatedAt !== undefined && !isIsoDate(record.updatedAt)) {
-    out.push(`\`updatedAt\` must be an ISO time, got ${JSON.stringify(record.updatedAt)}`)
-  }
-  if (record.deleted !== undefined && !isBoolean(record.deleted)) {
-    out.push('`deleted` must be a boolean')
-  }
+  const out = [...identityProblems(record, connector, options), ...fieldProblems(record)]
   if (record.deleted === true) return out
 
   if (record.shared !== undefined) out.push(...sharedProblems(record.shared))
-  if (native) {
-    const sharedType = isPlainObject(record.shared) ? record.shared.type : undefined
-    if (native.shared !== undefined && sharedType !== native.shared) {
-      out.push(
-        `the type "${native.name}" declares \`shared: '${native.shared}'\`, ` +
-          `but the record has ${sharedType === undefined ? 'no shared record' : `shared type "${String(sharedType)}"`}`,
-      )
-    }
-    if (native.shared === undefined && record.shared !== undefined) {
-      out.push(`the type "${native.name}" declares no shared type, but the record has one`)
-    }
-    const searchable =
-      options.searchableTypes?.includes(native.name) ??
-      (native.shared !== undefined && SEARCHABLE_SHARED.includes(native.shared))
-    if (searchable && (!isString(record.text) || record.text.trim() === '')) {
-      out.push(`\`text\` is missing: the type "${native.name}" is searchable`)
-    }
+  const native = nativeType(connector.types, record.type)
+  if (!native) return out
+  return [...out, ...declaredProblems(native, record), ...searchProblems(native, record, options)]
+}
+
+/** The ref of a `delete` or a `refetch` change. */
+function targetProblems(
+  op: string,
+  ref: unknown,
+  connector: Pick<Connector, 'id' | 'types'>,
+): string[] {
+  if (!isRef(ref)) return [`a ${op} change needs a \`ref\` with connector, type and id`]
+  const out: string[] = []
+  const target = ref as { connector: string; type: string }
+  if (target.connector !== connector.id) out.push(`\`ref.connector\` must be "${connector.id}"`)
+  if (!nativeType(connector.types, target.type)) {
+    out.push(`\`ref.type\` "${target.type}" is not in \`connector.types\``)
   }
   return out
 }
@@ -249,15 +364,7 @@ export function changeProblems(
   if (!isPlainObject(change)) return ['the change is not an object']
   if (change.op === 'upsert') return recordProblems(change.record, connector, options)
   if (change.op === 'delete' || change.op === 'refetch') {
-    const { ref } = change
-    if (!isRef(ref)) return [`a ${change.op} change needs a \`ref\` with connector, type and id`]
-    const out: string[] = []
-    const target = ref as { connector: string; type: string }
-    if (target.connector !== connector.id) out.push(`\`ref.connector\` must be "${connector.id}"`)
-    if (!connector.types.some(type => type.name === target.type)) {
-      out.push(`\`ref.type\` "${target.type}" is not in \`connector.types\``)
-    }
-    return out
+    return targetProblems(change.op, change.ref, connector)
   }
   return [`\`op\` must be upsert, delete or refetch, got ${JSON.stringify(change.op)}`]
 }
@@ -269,6 +376,9 @@ export function describeChange(change: unknown): string {
     { type?: unknown; id?: unknown } | undefined
   return `${String(change.op)} ${String(target?.type)}/${String(target?.id)}`
 }
+
+const headerText = (headers: Headers): string =>
+  [...headers].map(([key, item]) => `${key}: ${item}`).join('\n')
 
 /** The text of a value and of an error, for a scan for secrets. */
 export function scanText(value: unknown, depth = 0): string {
@@ -285,7 +395,7 @@ export function scanText(value: unknown, depth = 0): string {
     ].join('\n')
   }
   if (isString(value)) return value
-  if (value instanceof Headers) return [...value].map(([key, item]) => `${key}: ${item}`).join('\n')
+  if (value instanceof Headers) return headerText(value)
   try {
     return (
       JSON.stringify(value, (_key, item: unknown) =>
@@ -300,5 +410,19 @@ export function scanText(value: unknown, depth = 0): string {
 /** `true` when the value, or an error, holds one of the secrets. */
 export function holdsSecret(value: unknown, secrets: readonly string[]): boolean {
   const text = scanText(value)
-  return secrets.some(secret => secret !== '' && text.includes(secret))
+  return secrets.some(secret => textHolds(text, secret))
+}
+
+/**
+ * `true` when the text holds the secret. JSON writes a line break or a quote in another way, and
+ * an error in a value is JSON in JSON, so each of these forms counts.
+ */
+export function textHolds(text: string, secret: string): boolean {
+  if (secret === '') return false
+  let form = secret
+  for (let level = 0; level < 4; level += 1) {
+    if (text.includes(form)) return true
+    form = JSON.stringify(form).slice(1, -1)
+  }
+  return false
 }

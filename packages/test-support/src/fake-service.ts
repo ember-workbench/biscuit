@@ -1,10 +1,16 @@
 // A fake `fetch` for one service. Routes answer the requests, a log keeps each request, and
 // strict mode records each request that no route matched. No network is used.
-import { isFunction, isPlainObject, isRegExp, isString } from '@sindresorhus/is'
+import { isFunction, isPlainObject } from '@sindresorhus/is'
+import { readRequest, toResponse } from './fake-http.js'
+import { pathMatcher, serviceUrls, type Route, type ServiceUrls } from './fake-routes.js'
 import { Fixture } from './fixtures.js'
 import { isReply, reply, type FakeReply } from './reply.js'
 import { createGraphqlValidator, type GraphqlValidator } from './graphql-schema.js'
 import { createOpenApiValidator, type OpenApiValidator } from './openapi.js'
+import { textHolds } from './validate.js'
+
+export { pathMatcher } from './fake-routes.js'
+export { parseGraphqlOperation } from './graphql-operation.js'
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS'
 
@@ -129,417 +135,189 @@ export interface FakeService {
   reset(): void
 }
 
-interface Route {
-  readonly method: string
-  readonly label: string
-  readonly origin: string
-  /** `true`: the route was given as an absolute URL. It matches the whole path of the URL. */
-  readonly absolute: boolean
-  readonly match: (pathname: string) => Record<string, string> | undefined
-  readonly answer: FakeAnswer | undefined
-}
-
 interface GraphqlRoute {
   readonly key: string
   readonly answer: GraphqlHandler | Fixture | object
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
-/** Turns `/repos/{owner}/{repo}` into a matcher that returns the path values. */
-export function pathMatcher(
-  pattern: string | RegExp,
-): (pathname: string) => Record<string, string> | undefined {
-  if (isRegExp(pattern)) {
-    return pathname => {
-      const match = new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, '')).exec(pathname)
-      return match ? { ...(match.groups ?? {}) } : undefined
-    }
-  }
-  const names: string[] = []
-  const source = pattern
-    .split(/(\{[^}]+\})/)
-    .map(part => {
-      const name = /^\{([^}]+)\}$/.exec(part)?.[1]
-      if (name === undefined) return escapeRegExp(part)
-      if (name.endsWith('+') || name.endsWith('*')) {
-        names.push(name.slice(0, -1))
-        return '(.+)'
-      }
-      names.push(name)
-      return '([^/]+)'
-    })
-    .join('')
-  const regexp = new RegExp(`^${source}/?$`)
-  return pathname => {
-    const match = regexp.exec(pathname)
-    if (!match) return undefined
-    const params: Record<string, string> = {}
-    names.forEach((name, index) => {
-      const raw = match[index + 1] ?? ''
-      try {
-        params[name] = decodeURIComponent(raw)
-      } catch {
-        params[name] = raw
-      }
-    })
-    return params
-  }
-}
-
-/** Reads the type, the name and the first root field of a GraphQL document. No schema needed. */
-export function parseGraphqlOperation(
-  query: string,
-  operationName?: string,
-): Pick<FakeGraphqlCall, 'operationType' | 'field' | 'responseKey' | 'operationName'> | undefined {
-  const text = query.replace(/#[^\n]*/g, ' ')
-  const header = /(?:^|[\s}])(query|mutation|subscription)\b\s*([A-Za-z_]\w*)?/g
-  let start = -1
-  let operationType: FakeGraphqlCall['operationType'] = 'query'
-  let name: string | undefined
-  for (let match = header.exec(text); match; match = header.exec(text)) {
-    if (operationName === undefined || match[2] === operationName) {
-      operationType = match[1] as FakeGraphqlCall['operationType']
-      name = match[2]
-      start = header.lastIndex
-      break
-    }
-  }
-  // The short form: `{ viewer { id } }`.
-  if (start === -1) start = 0
-  // Skip the variable definitions, which can hold braces in default values.
-  let index = start
-  while (index < text.length && /\s/.test(text[index] ?? '')) index += 1
-  if (text[index] === '(') {
-    let depth = 0
-    for (; index < text.length; index += 1) {
-      if (text[index] === '(') depth += 1
-      else if (text[index] === ')' && --depth === 0) break
-    }
-  }
-  const open = text.indexOf('{', index)
-  if (open === -1) return undefined
-  const field = /^\s*(?:([A-Za-z_]\w*)\s*:\s*)?([A-Za-z_]\w*)/.exec(text.slice(open + 1))
-  if (!field?.[2]) return undefined
-  return {
-    operationType,
-    operationName: operationName ?? name,
-    field: field[2],
-    responseKey: field[1] ?? field[2],
-  }
-}
-
-function headerObject(headers: Readonly<Record<string, string>>): Headers {
-  return new Headers(headers as Record<string, string>)
-}
-
-function toResponse(value: unknown): Response {
-  if (value instanceof Response) return value
-  if (value instanceof Fixture) return toResponse(value.reply())
-  if (isReply(value)) {
-    const headers = headerObject(value.headers)
-    if (value.body === undefined || value.status === 204 || value.status === 304) {
-      return new Response(null, { status: value.status, headers })
-    }
-    if (isString(value.body) && headers.has('content-type')) {
-      return new Response(value.body, { status: value.status, headers })
-    }
-    if (!headers.has('content-type')) headers.set('content-type', 'application/json')
-    return new Response(JSON.stringify(value.body), { status: value.status, headers })
-  }
-  if (value === undefined) return new Response(null, { status: 204 })
-  return new Response(JSON.stringify(value), {
-    status: 200,
-    headers: { 'content-type': 'application/json' },
-  })
-}
-
-async function readBody(
-  input: RequestInfo | URL,
-  init: RequestInit | undefined,
-): Promise<{ text: string | undefined; form: FormData | undefined }> {
-  const raw = init?.body
-  if (isString(raw)) return { text: raw, form: undefined }
-  if (raw instanceof URLSearchParams) return { text: raw.toString(), form: undefined }
-  if (raw instanceof FormData) return { text: undefined, form: raw }
-  if (raw instanceof Blob) return { text: await raw.text(), form: undefined }
-  if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw)) {
-    return { text: new TextDecoder().decode(raw as ArrayBuffer), form: undefined }
-  }
-  if (raw === undefined && input instanceof Request && input.body) {
-    return { text: await input.clone().text(), form: undefined }
-  }
-  return { text: undefined, form: undefined }
-}
-
-function parseBody(text: string | undefined, headers: Headers): unknown {
-  if (text === undefined) return undefined
-  const type = (headers.get('content-type') ?? '').toLowerCase()
-  if (type.includes('json')) {
-    try {
-      return JSON.parse(text) as unknown
-    } catch {
-      return text
-    }
-  }
-  if (type.includes('urlencoded')) return Object.fromEntries(new URLSearchParams(text))
-  return text
 }
 
 function describeRequest(request: FakeRequest): string {
   return `${request.method} ${request.url.origin}${request.url.pathname}`
 }
 
-/** Makes the fake service. Pass `service.fetch` where the code under test takes a `fetch`. */
-export function fakeService(options: FakeServiceOptions): FakeService {
-  const base = new URL(options.baseUrl)
-  const basePath = base.pathname.replace(/\/+$/, '')
-  const strict = options.strict ?? true
-  const graphqlPath = options.graphqlPath ?? '/graphql'
+/** An answer with a problem of the test, not of the service. */
+function complaint(status: number, body: object): Response {
+  return toResponse(reply(body, { status }))
+}
+
+/** The routes of the service. The route that was added last wins, so a test can replace one. */
+function routeTable(urls: ServiceUrls): {
+  add(route: Route): void
+  find(method: string, url: URL): { route: Route; params: Record<string, string> } | undefined
+} {
   const routes: Route[] = []
-  const graphqlRoutes: GraphqlRoute[] = []
+  return {
+    add(route) {
+      // The newest is first.
+      routes.unshift(route)
+    },
+    find(method, url) {
+      for (const route of routes) {
+        if (route.method !== '*' && route.method !== method) continue
+        const params = urls.routeParams(route, url)
+        if (params) return { route, params }
+      }
+      return undefined
+    },
+  }
+}
+
+/** The failures that wait for a request. */
+function failureQueue(urls: ServiceUrls): {
+  add(failure: SimulatedFailure): void
+  take(method: string, url: URL): SimulatedFailure | undefined
+} {
   const failures: { failure: SimulatedFailure; left: number }[] = []
-  const requests: FakeRequest[] = []
-  const unmatched: FakeRequest[] = []
-  const violations: string[] = []
-  const openapi: OpenApiValidator | undefined =
-    options.openapi === undefined ? undefined : createOpenApiValidator(options.openapi)
-  let graphqlValidator: Promise<GraphqlValidator> | undefined
-
-  function relativePath(url: URL): string {
-    if (url.origin !== base.origin) return url.pathname
-    if (basePath !== '' && (url.pathname === basePath || url.pathname.startsWith(`${basePath}/`))) {
-      return url.pathname.slice(basePath.length) || '/'
-    }
-    return url.pathname
-  }
-
-  function underBase(url: URL): boolean {
-    return (
-      url.origin === base.origin &&
-      (basePath === '' || url.pathname === basePath || url.pathname.startsWith(`${basePath}/`))
-    )
-  }
-
-  const graphqlUrl = /^https?:\/\//i.test(graphqlPath) ? new URL(graphqlPath) : undefined
-
-  /** `true` when the URL is the GraphQL endpoint of the service. */
-  function atGraphql(url: URL): boolean {
-    if (graphqlUrl) {
-      const trim = (pathname: string): string => pathname.replace(/\/+$/, '')
-      return url.origin === graphqlUrl.origin && trim(url.pathname) === trim(graphqlUrl.pathname)
-    }
-    return underBase(url) && relativePath(url) === graphqlPath
-  }
-
-  function makeRoute(method: string, path: string | RegExp, answer?: FakeAnswer): Route {
-    if (isString(path) && /^https?:\/\//i.test(path)) {
-      const url = new URL(path)
-      const pattern = decodeURI(url.pathname)
-      return {
-        method,
-        label: `${method} ${url.origin}${pattern}`,
-        origin: url.origin,
-        absolute: true,
-        match: pathMatcher(pattern),
-        answer,
+  return {
+    add(failure) {
+      failures.push({ failure, left: failure.times ?? 1 })
+    },
+    take(method, url) {
+      for (const entry of failures) {
+        if (entry.left <= 0 || !urls.matchesFailure(entry.failure, method, url)) continue
+        entry.left -= 1
+        return entry.failure
       }
-    }
-    const matcher = pathMatcher(path)
-    return {
-      method,
-      label: `${method} ${isString(path) ? path : String(path)}`,
-      origin: base.origin,
-      absolute: false,
-      match: pathname => matcher(pathname),
-      answer,
-    }
+      return undefined
+    },
   }
+}
 
-  /**
-   * The path values when the route matches the URL. A route with a relative path matches below
-   * the base path only. A route with an absolute URL matches the whole path, so it also names a
-   * path of the base origin outside the base path (`/api/graphql` beside `/api/v3`).
-   */
-  function routeParams(route: Route, url: URL): Record<string, string> | undefined {
-    if (route.origin !== url.origin) return undefined
-    if (route.absolute) return route.match(url.pathname)
-    return underBase(url) ? route.match(relativePath(url)) : undefined
-  }
+/** The GraphQL routes, and the check of an answer against the schema. */
+function graphqlEndpoint(
+  schema: unknown,
+  violations: string[],
+): {
+  add(route: GraphqlRoute): void
+  answer(call: FakeGraphqlCall, request: FakeRequest): Promise<unknown>
+} {
+  const routes: GraphqlRoute[] = []
+  let validator: Promise<GraphqlValidator> | undefined
 
-  function findRoute(
-    method: string,
-    url: URL,
-  ): { route: Route; params: Record<string, string> } | undefined {
-    // The route that was added last wins, so a test can replace a default route.
-    for (let index = routes.length - 1; index >= 0; index -= 1) {
-      const route = routes[index]
-      if (!route || (route.method !== '*' && route.method !== method)) continue
-      const params = routeParams(route, url)
-      if (params) return { route, params }
-    }
-    return undefined
-  }
-
-  function matchesFailure(failure: SimulatedFailure, method: string, url: URL): boolean {
-    if (failure.method !== undefined && failure.method.toUpperCase() !== method) return false
-    if (failure.path === undefined) return url.origin === base.origin
-    if (isString(failure.path) && /^https?:\/\//i.test(failure.path)) {
-      const target = new URL(failure.path)
-      return (
-        target.origin === url.origin && pathMatcher(target.pathname)(url.pathname) !== undefined
-      )
-    }
-    return underBase(url) && pathMatcher(failure.path)(relativePath(url)) !== undefined
-  }
-
-  function takeFailure(method: string, url: URL): SimulatedFailure | undefined {
-    for (const entry of failures) {
-      if (entry.left <= 0 || !matchesFailure(entry.failure, method, url)) continue
-      entry.left -= 1
-      return entry.failure
-    }
-    return undefined
-  }
-
-  async function answerGraphql(call: FakeGraphqlCall, request: FakeRequest): Promise<unknown> {
-    let found: GraphqlRoute | undefined
-    for (let index = graphqlRoutes.length - 1; index >= 0; index -= 1) {
-      const route = graphqlRoutes[index]
-      if (route && (route.key === call.operationName || route.key === call.field)) {
-        found = route
-        break
-      }
-    }
-    if (!found) return undefined
-    const { answer } = found
-    const value: unknown = isFunction(answer)
-      ? await (answer as GraphqlHandler)(call, request)
-      : answer instanceof Fixture
-        ? answer.body
-        : answer
-    if (value instanceof Response || isReply(value)) return value
-    if (isPlainObject(value) && 'graphqlErrors' in value) {
-      return reply({ data: null, errors: (value as unknown as GraphqlErrors).graphqlErrors })
-    }
-    if (options.graphqlSchema === undefined) return reply({ data: { [call.responseKey]: value } })
-
-    graphqlValidator ??= createGraphqlValidator(options.graphqlSchema)
-    const validator = await graphqlValidator
-    const checked = await validator.check({
+  /** The answer after the check of the document and the data. */
+  async function checkedReply(call: FakeGraphqlCall, value: unknown): Promise<FakeReply> {
+    validator ??= createGraphqlValidator(schema)
+    const checked = await (
+      await validator
+    ).check({
       query: call.query,
       variables: call.variables,
       operationName: call.operationName,
       data: { [call.field]: value },
     })
-    if (checked.violations.length > 0) {
-      const label = `GraphQL ${call.operationName ?? call.field}`
-      const found = checked.violations.map(violation => `${label}: ${violation}`)
-      violations.push(...found)
-      return reply({ error: 'fake-service: schema violation', violations: found }, { status: 422 })
-    }
-    return reply({ data: checked.data })
+    if (checked.violations.length === 0) return reply({ data: checked.data })
+    const label = `GraphQL ${call.operationName ?? call.field}`
+    const found = checked.violations.map(violation => `${label}: ${violation}`)
+    violations.push(...found)
+    return reply({ error: 'fake-service: schema violation', violations: found }, { status: 422 })
+  }
+
+  return {
+    add(route) {
+      // The newest is first.
+      routes.unshift(route)
+    },
+    async answer(call, request) {
+      const found = routes.find(({ key }) => key === call.operationName || key === call.field)
+      if (!found) return undefined
+      const value = await graphqlValue(found.answer, call, request)
+      if (value instanceof Response || isReply(value)) return value
+      if (isPlainObject(value) && 'graphqlErrors' in value) {
+        return reply({ data: null, errors: (value as unknown as GraphqlErrors).graphqlErrors })
+      }
+      if (schema === undefined) return reply({ data: { [call.responseKey]: value } })
+      return checkedReply(call, value)
+    },
+  }
+}
+
+async function graphqlValue(
+  answer: GraphqlRoute['answer'],
+  call: FakeGraphqlCall,
+  request: FakeRequest,
+): Promise<unknown> {
+  if (isFunction(answer)) return (answer as GraphqlHandler)(call, request)
+  return answer instanceof Fixture ? answer.body : answer
+}
+
+/** Checks each answer against the OpenAPI document of the options. */
+function openApiGuard(
+  { openapi, openapiIgnore = [] }: FakeServiceOptions,
+  urls: ServiceUrls,
+  violations: string[],
+): (request: FakeRequest, response: Response) => Promise<Response> {
+  const validator: OpenApiValidator | undefined =
+    openapi === undefined ? undefined : createOpenApiValidator(openapi)
+  return async (request, response) => {
+    const { method, path, url, query, body } = request
+    if (!validator || !urls.underBase(url)) return response
+    if (openapiIgnore.some(pattern => pathMatcher(pattern)(path) !== undefined)) return response
+    const problems = await validator.check({ method, path, query, body }, response)
+    if (problems.length === 0) return response
+    const found = problems.map(problem => `${method} ${path}: ${problem}`)
+    violations.push(...found)
+    return complaint(422, { error: 'fake-service: schema violation', violations: found })
+  }
+}
+
+async function routeAnswer({ answer }: Route, request: FakeRequest): Promise<Response> {
+  return toResponse(isFunction(answer) ? await (answer as FakeHandler)(request) : answer)
+}
+
+function failureResponse({ status, body, headers = {} }: SimulatedFailure): Response {
+  return toResponse(reply(body ?? { message: `Simulated ${status}` }, { status, headers }))
+}
+
+/** Makes the fake service. Pass `service.fetch` where the code under test takes a `fetch`. */
+export function fakeService(options: FakeServiceOptions): FakeService {
+  const urls = serviceUrls(options)
+  const { base, atGraphql, makeRoute, routeParams } = urls
+  const strict = options.strict ?? true
+  const requests: FakeRequest[] = []
+  const unmatched: FakeRequest[] = []
+  const violations: string[] = []
+  const routes = routeTable(urls)
+  const failures = failureQueue(urls)
+  const graphql = graphqlEndpoint(options.graphqlSchema, violations)
+  const guard = openApiGuard(options, urls, violations)
+
+  function noRoute(request: FakeRequest, what: string): Response {
+    if (strict) unmatched.push(request)
+    return complaint(404, { error: `fake-service: no route for ${what}`, strict })
+  }
+
+  async function answerGraphql(call: FakeGraphqlCall, request: FakeRequest): Promise<Response> {
+    const answer = await graphql.answer(call, request)
+    if (answer !== undefined) return toResponse(answer)
+    return noRoute(request, `GraphQL ${call.operationName ?? call.field}`)
   }
 
   const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const url = new URL(input instanceof Request ? input.url : String(input))
-    const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
-    const headers = new Headers(input instanceof Request ? input.headers : undefined)
-    new Headers(init?.headers).forEach((value, key) => headers.set(key, value))
-    const { text, form } = await readBody(input, init)
-    const body = parseBody(text, headers)
-    const path = relativePath(url)
-
-    let graphql: FakeGraphqlCall | undefined
-    if (method === 'POST' && isPlainObject(body) && isString(body.query)) {
-      const operationName = isString(body.operationName) ? body.operationName : undefined
-      const parsed = parseGraphqlOperation(body.query, operationName)
-      if (parsed) {
-        graphql = {
-          query: body.query,
-          variables: isPlainObject(body.variables) ? body.variables : {},
-          ...parsed,
-        }
-      }
-    }
-
-    const found = findRoute(method, url)
-    const failure = takeFailure(method, url)
-    const viaGraphql = !failure && !found && graphql !== undefined && atGraphql(url)
-    const request: FakeRequest = {
-      method,
-      url,
-      path,
-      params: found?.params ?? {},
-      query: url.searchParams,
-      headers,
-      body,
-      text,
-      form,
-      graphql,
-      route: failure
-        ? undefined
-        : (found?.route.label ?? (viaGraphql ? `POST ${path}` : undefined)),
-      simulated: failure?.status,
-    }
-    requests.push(request)
-
+    const sent = await readRequest(input, init)
+    const { method, url } = sent
+    const path = urls.relativePath(url)
+    const found = routes.find(method, url)
+    const failure = failures.take(method, url)
+    const call = !found && atGraphql(url) ? sent.graphql : undefined
+    const place = { ...sent, path, params: found?.params ?? {} }
     if (failure) {
-      return toResponse(
-        reply(failure.body ?? { message: `Simulated ${failure.status}` }, {
-          status: failure.status,
-          headers: failure.headers ?? {},
-        }),
-      )
+      requests.push({ ...place, route: undefined, simulated: failure.status })
+      return failureResponse(failure)
     }
-
-    let answer: unknown
-    if (found) {
-      const { route } = found
-      answer = isFunction(route.answer)
-        ? await (route.answer as FakeHandler)(request)
-        : route.answer
-    } else if (viaGraphql && graphql) {
-      answer = await answerGraphql(graphql, request)
-      if (answer === undefined) {
-        unmatched.push(request)
-        const what = `GraphQL ${graphql.operationName ?? graphql.field}`
-        return toResponse(
-          reply({ error: `fake-service: no route for ${what}`, strict }, { status: 404 }),
-        )
-      }
-      return toResponse(answer)
-    } else {
-      if (strict) unmatched.push(request)
-      return toResponse(
-        reply(
-          { error: `fake-service: no route for ${describeRequest(request)}`, strict },
-          { status: 404 },
-        ),
-      )
-    }
-
-    const response = toResponse(answer)
-    if (openapi && underBase(url) && !ignored(path)) {
-      const problems = await openapi.check(
-        { method, path, query: url.searchParams, body },
-        response,
-      )
-      if (problems.length > 0) {
-        const found = problems.map(problem => `${method} ${path}: ${problem}`)
-        violations.push(...found)
-        return toResponse(
-          reply({ error: 'fake-service: schema violation', violations: found }, { status: 422 }),
-        )
-      }
-    }
-    return response
-  }
-
-  function ignored(path: string): boolean {
-    return (options.openapiIgnore ?? []).some(pattern => pathMatcher(pattern)(path) !== undefined)
+    const route = found?.route.label ?? (call && `POST ${path}`)
+    const request: FakeRequest = { ...place, route, simulated: undefined }
+    requests.push(request)
+    if (found) return guard(request, await routeAnswer(found.route, request))
+    return call ? answerGraphql(call, request) : noRoute(request, describeRequest(request))
   }
 
   const service: FakeService = {
@@ -550,15 +328,15 @@ export function fakeService(options: FakeServiceOptions): FakeService {
     unmatched,
     violations,
     on(method, path, answer) {
-      routes.push(makeRoute(method, path, answer))
+      routes.add(makeRoute(method, path, answer))
       return service
     },
     graphql(operationOrField, answer) {
-      graphqlRoutes.push({ key: operationOrField, answer })
+      graphql.add({ key: operationOrField, answer })
       return service
     },
     fail(failure) {
-      failures.push({ failure, left: failure.times ?? 1 })
+      failures.add(failure)
       return service
     },
     unauthorized(failure = {}) {
@@ -599,7 +377,7 @@ export function fakeService(options: FakeServiceOptions): FakeService {
         const parts = [request.url.href, request.text ?? '']
         request.headers.forEach((value, key) => parts.push(`${key}: ${value}`))
         const all = parts.join('\n')
-        return real.some(secret => all.includes(secret))
+        return real.some(secret => textHolds(all, secret))
       })
     },
     assertAuthOnlyToOrigin(secrets = [], allowedOrigins = []) {
