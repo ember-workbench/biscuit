@@ -1,5 +1,10 @@
 // Errors as RFC 9457 problems. No problem holds a secret: a 500 has a fixed text.
-import { isBiscuitError, type BiscuitErrorCode, type RateLimit } from '@biscuit-ts/core'
+import {
+  isBiscuitError,
+  type BiscuitError,
+  type BiscuitErrorCode,
+  type RateLimit,
+} from '@biscuit-ts/core'
 import is from '@sindresorhus/is'
 import type { Problem } from './api.js'
 
@@ -65,9 +70,8 @@ function issuesOf(details: unknown): Problem['errors'] | undefined {
   if (!is.plainObject(details) || !is.array(details.errors)) return undefined
   const out: { path: string; message: string }[] = []
   for (const item of details.errors) {
-    if (is.plainObject(item) && is.string(item.message)) {
-      out.push({ path: is.string(item.path) ? item.path : '', message: item.message })
-    }
+    if (!is.plainObject(item) || !is.string(item.message)) continue
+    out.push({ path: is.string(item.path) ? item.path : '', message: item.message })
   }
   return out.length > 0 ? out : undefined
 }
@@ -99,6 +103,44 @@ export function isExpected(error: unknown): boolean {
   return isBiscuitError(error) && error.code !== 'CONFIG'
 }
 
+/** The seconds until the limit resets. */
+function retryAfter({ resetAt }: RateLimit, now: () => Date): Record<string, string> {
+  if (resetAt === undefined) return {}
+  const seconds = Math.ceil((Date.parse(resetAt) - now().getTime()) / 1000)
+  return Number.isFinite(seconds) ? { 'retry-after': String(Math.max(0, seconds)) } : {}
+}
+
+interface Answer {
+  problem: Problem
+  headers: Record<string, string>
+}
+
+function fromHttpError({ code, message, errors, headers }: HttpError): Answer {
+  const detail = PROBLEMS[code].status >= 500 ? SERVER_ERROR_DETAIL : message
+  return {
+    problem: { ...problemOf(code, detail), ...(errors ? { errors } : {}) },
+    headers: { ...headers },
+  }
+}
+
+/** The facts that a code adds to its problem, and to the headers. */
+function fromBiscuitError(error: BiscuitError, now: () => Date): Answer {
+  const problem = problemOf(error.code, error.message)
+  if (error.code === 'INVALID_INPUT') {
+    const errors = issuesOf(error.details)
+    return { problem: { ...problem, ...(errors ? { errors } : {}) }, headers: {} }
+  }
+  if (error.code === 'RATE_LIMITED') {
+    const rateLimit = rateLimitOf(error.details)
+    if (rateLimit)
+      return { problem: { ...problem, rateLimit }, headers: retryAfter(rateLimit, now) }
+  }
+  if (error.code === 'UPSTREAM' && error.status !== undefined) {
+    return { problem: { ...problem, upstreamStatus: error.status }, headers: {} }
+  }
+  return { problem, headers: {} }
+}
+
 /**
  * Turns any error into a problem. A `BiscuitError` keeps its message: core states that a message
  * holds no secret. `CONFIG` and unknown errors get a fixed text.
@@ -107,37 +149,12 @@ export function toProblem(
   error: unknown,
   now: () => Date = () => new Date(),
 ): { problem: Problem; headers: Record<string, string> } {
-  if (error instanceof HttpError) {
-    const detail = PROBLEMS[error.code].status >= 500 ? SERVER_ERROR_DETAIL : error.message
-    return {
-      problem: {
-        ...problemOf(error.code, detail),
-        ...(error.errors ? { errors: error.errors } : {}),
-      },
-      headers: { ...error.headers },
-    }
-  }
-  if (!isBiscuitError(error))
+  if (error instanceof HttpError) return fromHttpError(error)
+  if (!isBiscuitError(error)) {
     return { problem: problemOf('INTERNAL', SERVER_ERROR_DETAIL), headers: {} }
+  }
   if (error.code === 'CONFIG') {
     return { problem: problemOf('CONFIG', SERVER_ERROR_DETAIL), headers: {} }
   }
-  const headers: Record<string, string> = {}
-  const errors = error.code === 'INVALID_INPUT' ? issuesOf(error.details) : undefined
-  const rateLimit = error.code === 'RATE_LIMITED' ? rateLimitOf(error.details) : undefined
-  if (rateLimit?.resetAt !== undefined) {
-    const seconds = Math.ceil((Date.parse(rateLimit.resetAt) - now().getTime()) / 1000)
-    if (Number.isFinite(seconds)) headers['retry-after'] = String(Math.max(0, seconds))
-  }
-  return {
-    problem: {
-      ...problemOf(error.code, error.message),
-      ...(errors ? { errors } : {}),
-      ...(error.code === 'UPSTREAM' && error.status !== undefined
-        ? { upstreamStatus: error.status }
-        : {}),
-      ...(rateLimit ? { rateLimit } : {}),
-    },
-    headers,
-  }
+  return fromBiscuitError(error, now)
 }

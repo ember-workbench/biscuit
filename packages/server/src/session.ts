@@ -101,6 +101,36 @@ export function sessionCookieName(connector: string, secure: boolean): string {
   return `${secure ? '__Host-' : ''}biscuit-oauth-${connector.replaceAll(/[^A-Za-z0-9_-]/g, '_')}`
 }
 
+/** The two parts of a cookie value: `<body>.<signature>`. */
+function splitCookie(value: string): { body: string; mac: Uint8Array<ArrayBuffer> } | undefined {
+  const [body, signature, ...rest] = value.split('.')
+  if (body === undefined || signature === undefined || rest.length > 0) return undefined
+  const mac = fromBase64Url(signature)
+  return mac && { body, mac }
+}
+
+/** Reads the signed text. `undefined`: it has another shape, or it is too old. */
+function parsePayload(body: string, now: () => Date): CookiePayload | undefined {
+  const bytes = fromBase64Url(body)
+  if (!bytes) return undefined
+  try {
+    const payload: unknown = JSON.parse(decoder.decode(bytes))
+    if (!isPayload(payload) || payload.e * 1000 < now().getTime()) return undefined
+    return {
+      s: payload.s,
+      t: payload.t,
+      e: payload.e,
+      ...(is.string(payload.u) ? { u: payload.u } : {}),
+    }
+  } catch {
+    return undefined
+  }
+}
+
+function isPayload(value: unknown): value is { s: string; t: string; e: number; u?: unknown } {
+  return is.plainObject(value) && is.string(value.s) && is.string(value.t) && is.number(value.e)
+}
+
 /**
  * The default binding: a signed cookie that holds the state. `HttpOnly`, `SameSite=Lax`,
  * 10 minutes. The cookie also names the caller who started the flow.
@@ -118,38 +148,18 @@ export function cookieSession(options: CookieSessionOptions): SessionBinding {
       ['sign', 'verify'],
     ))
 
+  // The connector is part of the signed text: a cookie of one connector does not fit another.
+  const signedText = (connector: string, body: string): Uint8Array<ArrayBuffer> =>
+    encoder.encode(`${connector}.${body}`)
+
   async function read(request: Request, connector: string): Promise<CookiePayload | undefined> {
     const value = readCookie(request, sessionCookieName(connector, options.secure))
-    if (value === undefined) return undefined
-    const [body, signature, ...rest] = value.split('.')
-    if (body === undefined || signature === undefined || rest.length > 0) return undefined
-    const mac = fromBase64Url(signature)
-    if (!mac) return undefined
-    // The connector is part of the signed text: a cookie of one connector does not fit another.
-    const valid = await crypto.subtle.verify(
-      'HMAC',
-      await signingKey(),
-      mac,
-      encoder.encode(`${connector}.${body}`),
-    )
-    if (!valid) return undefined
-    const bytes = fromBase64Url(body)
-    if (!bytes) return undefined
-    try {
-      const payload: unknown = JSON.parse(decoder.decode(bytes))
-      if (!is.plainObject(payload) || !is.string(payload.s) || !is.string(payload.t)) {
-        return undefined
-      }
-      if (!is.number(payload.e) || payload.e * 1000 < now().getTime()) return undefined
-      return {
-        s: payload.s,
-        t: payload.t,
-        e: payload.e,
-        ...(is.string(payload.u) ? { u: payload.u } : {}),
-      }
-    } catch {
-      return undefined
-    }
+    const parts = value === undefined ? undefined : splitCookie(value)
+    if (!parts) return undefined
+    const { body, mac } = parts
+    const text = signedText(connector, body)
+    const valid = await crypto.subtle.verify('HMAC', await signingKey(), mac, text)
+    return valid ? parsePayload(body, now) : undefined
   }
 
   return {
@@ -161,11 +171,7 @@ export function cookieSession(options: CookieSessionOptions): SessionBinding {
         e: Math.floor(now().getTime() / 1000) + SESSION_TTL_SECONDS,
       }
       const body = toBase64Url(encoder.encode(JSON.stringify(payload)))
-      const mac = await crypto.subtle.sign(
-        'HMAC',
-        await signingKey(),
-        encoder.encode(`${connector}.${body}`),
-      )
+      const mac = await crypto.subtle.sign('HMAC', await signingKey(), signedText(connector, body))
       const name = sessionCookieName(connector, options.secure)
       const cookie = `${name}=${body}.${toBase64Url(new Uint8Array(mac))}; Max-Age=${SESSION_TTL_SECONDS}; ${attributes}`
       if (cookie.length > 4000) throw new Error('The OAuth state is too long for a cookie.')
