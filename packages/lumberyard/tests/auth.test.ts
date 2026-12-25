@@ -1,6 +1,7 @@
+import type { AuthContext, Connection, Credentials } from '@biscuit-ts/core'
 import { harness } from '@biscuit-ts/test-support'
 import { describe, expect, it } from 'vitest'
-import { lumberyard, normalizeBaseUrl } from '../src/index.js'
+import { baseUrlOf, lumberyard, normalizeBaseUrl, tokenAuth } from '../src/index.js'
 import { ACCOUNT, BASE_URL, FAKE_KB_TOKEN, ORG, lumberyardRoutes } from './fake-lumberyard.js'
 
 const connect = async (settings: Record<string, string>, accessToken = FAKE_KB_TOKEN) => {
@@ -84,7 +85,10 @@ describe('token auth', () => {
 
   it('needs the setting baseUrl', async () => {
     const { h, connection } = await connect({})
-    await expect(connection).rejects.toMatchObject({ code: 'CONFIG' })
+    await expect(connection).rejects.toMatchObject({
+      code: 'CONFIG',
+      message: expect.stringMatching(/set `baseUrl` to the origin/),
+    })
     expect(h.service.requests).toHaveLength(0)
   })
 
@@ -95,10 +99,98 @@ describe('token auth', () => {
       'https://kb.example.com/api',
       'https://kb.example.com/?a=1',
       'https://user:pw@kb.example.com',
+      'https://user@kb.example.com',
+      'https://:pw@kb.example.com',
+      'https://kb.example.com/#a',
       'ftp://kb.example.com',
       'not a url',
     ]) {
       expect(() => normalizeBaseUrl(bad), bad).toThrow(/baseUrl/)
+    }
+  })
+
+  describe('the answers of the server', () => {
+    type Answer = Response | Error
+    const identify = async (list: Answer, index: Answer, more: Partial<Credentials> = {}) => {
+      const urls: string[] = []
+      const context = {
+        settings: { baseUrl: BASE_URL },
+        fetch: async (url: string) => {
+          urls.push(url)
+          const answer = url.endsWith('/api/index') ? index : list
+          if (answer instanceof Error) throw answer
+          return answer
+        },
+      } as unknown as AuthContext
+      const identity = await tokenAuth.identify!(context, { accessToken: FAKE_KB_TOKEN, ...more })
+      return { identity, urls }
+    }
+    const list = () => Response.json({ data: [] })
+    const index = (name: unknown) => Response.json({ name })
+
+    it('refuses a missing token before it sends a request', async () => {
+      await expect(
+        identify(new Error('sent'), index('x'), { accessToken: '' }),
+      ).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+    })
+
+    it('says that the server did not answer, with no detail of the cause', async () => {
+      await expect(identify(new Error('secret'), index('x'))).rejects.toMatchObject({
+        code: 'UPSTREAM',
+        message: 'Lumberyard: GET /api/documents got no response.',
+      })
+    })
+
+    it.each([401, 403])('needs a new token for a %i', async status => {
+      await expect(identify(new Response('', { status }), index('x'))).rejects.toMatchObject({
+        code: 'NEEDS_REAUTH',
+        status,
+      })
+    })
+
+    it('refuses an answer that is not a list', async () => {
+      const answers = [
+        new Response('', { status: 500 }),
+        Response.json({ data: [] }, { status: 500 }),
+        new Response('<html>'),
+        Response.json([]),
+        Response.json({ data: {} }),
+      ]
+      for (const answer of answers) {
+        await expect(identify(answer, index('x'))).rejects.toMatchObject({
+          code: 'UPSTREAM',
+          status: answer.status,
+        })
+      }
+    })
+
+    it('takes the base URL of the credentials before the setting', async () => {
+      const extra = { baseUrl: 'https://own.test/' }
+      const { identity, urls } = await identify(list(), index('Own'), { extra })
+      expect(identity).toMatchObject({ account: 'own.test', accountLabel: 'Own (own.test)' })
+      expect(urls).toEqual(['https://own.test/api/documents', 'https://own.test/api/index'])
+    })
+
+    it('uses the host as the label when the index gives no name', async () => {
+      const indexes = [
+        new Error('down'),
+        new Response('no JSON'),
+        Response.json({ name: 'Hidden' }, { status: 500 }),
+        Response.json(null),
+        index('  '),
+        index(1),
+      ]
+      for (const answer of indexes) {
+        const { identity } = await identify(list(), answer)
+        expect(identity.accountLabel).toBe(ACCOUNT)
+        expect(identity.meta).toStrictEqual({ baseUrl: BASE_URL })
+      }
+    })
+  })
+
+  it('needs the base URL of a connection', () => {
+    for (const meta of [{}, { baseUrl: '' }, { baseUrl: 1 }]) {
+      expect(() => baseUrlOf({ meta } as unknown as Connection)).toThrow(/no `meta.baseUrl`/)
     }
   })
 

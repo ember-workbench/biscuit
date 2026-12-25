@@ -1,7 +1,14 @@
 // The native types of Lumberyard and the pure functions that map its JSON:API resources to
 // `MirrorRecord`s.
 import { isArray, isPlainObject, isString } from '@sindresorhus/is'
-import type { Json, MirrorRecord, NativeType, RecordRef, WorkItem } from '@biscuit-ts/core'
+import type {
+  Json,
+  MirrorRecord,
+  NativeType,
+  RecordRef,
+  SharedRecord,
+  WorkItem,
+} from '@biscuit-ts/core'
 
 export const CONNECTOR = 'lumberyard'
 
@@ -75,6 +82,25 @@ function latest(...values: unknown[]): string | undefined {
   return times.sort().at(-1)
 }
 
+function text(value: unknown, fallback = ''): string {
+  return isString(value) ? value : fallback
+}
+
+function object(value: unknown): Readonly<Record<string, unknown>> {
+  return isPlainObject(value) ? value : {}
+}
+
+type Filled<T> = { [K in keyof T]?: Exclude<T[K], '' | false> }
+
+/** The keys whose value is truthy: a record has no key for a value that the service did not give. */
+function filled<T extends object>(value: T): Filled<T> {
+  return Object.fromEntries(Object.entries(value).filter(([, item]) => item)) as Filled<T>
+}
+
+function userRef(id: string | undefined): RecordRef | undefined {
+  return id === undefined ? undefined : ref('user', id)
+}
+
 function excerpt(value: string, max = 80): string {
   const line = value.replace(/\s+/g, ' ').trim()
   return line.length > max ? `${line.slice(0, max - 1)}…` : line
@@ -110,10 +136,9 @@ export function noteUrl(options: RecordOptions, id: string): string | undefined 
 
 /** A `user` resource. An agent of an API token has the id `agent:<name>`. */
 export function userToRecord(user: Resource): MirrorRecord {
-  const login = isString(user.attributes.login) ? user.attributes.login : ''
-  const name =
-    isString(user.attributes.name) && user.attributes.name !== '' ? user.attributes.name : ''
-  const avatarUrl = isString(user.attributes.avatarUrl) ? user.attributes.avatarUrl : ''
+  const login = text(user.attributes.login)
+  const name = text(user.attributes.name)
+  const avatarUrl = text(user.attributes.avatarUrl)
   const label = name || login || user.id
   return {
     connector: CONNECTOR,
@@ -125,11 +150,17 @@ export function userToRecord(user: Resource): MirrorRecord {
     shared: {
       type: 'person',
       name: label,
-      ...(login ? { handle: login } : {}),
-      ...(avatarUrl ? { avatarUrl } : {}),
-      ...(user.id.startsWith('agent:') ? { bot: true } : {}),
+      ...filled({ handle: login, avatarUrl, bot: user.id.startsWith('agent:') }),
     },
   }
+}
+
+function changedAt(thread: Resource, comments: readonly Resource[]): string | undefined {
+  return latest(
+    thread.attributes.createdAt,
+    thread.attributes.resolvedAt,
+    ...comments.flatMap(comment => [comment.attributes.createdAt, comment.attributes.editedAt]),
+  )
 }
 
 /**
@@ -142,20 +173,11 @@ export function threadToRecord(
   options: RecordOptions = {},
 ): MirrorRecord {
   const a = thread.attributes
-  const page = isString(a.page) ? a.page : ''
-  const anchor = isPlainObject(a.anchor) ? a.anchor : {}
-  const exact = isString(anchor.exact) ? anchor.exact : ''
-  const state = isString(a.state) ? a.state : 'open'
+  const page = text(a.page)
+  const exact = text(object(a.anchor).exact)
+  const state = text(a.state, 'open')
   const author = related(thread, 'author')
-  const resolvedBy = related(thread, 'resolvedBy')
-  const startedAt = iso(a.createdAt)
-  const updatedAt = latest(
-    a.createdAt,
-    a.resolvedAt,
-    ...comments.flatMap(comment => [comment.attributes.createdAt, comment.attributes.editedAt]),
-  )
   const title = exact ? `Comment on “${excerpt(exact)}”` : `Comment on ${page}`
-  const url = threadUrl(options, page, thread.id)
   return {
     connector: CONNECTOR,
     type: 'thread',
@@ -164,20 +186,18 @@ export function threadToRecord(
       id: thread.id,
       ...(a as Record<string, Json>),
       author: author ?? null,
-      resolvedBy: resolvedBy ?? null,
+      resolvedBy: related(thread, 'resolvedBy') ?? null,
       comments: comments.map(comment => comment.id),
     },
     title,
     text: [exact, `Page ${page}`, `State ${state}`].filter(Boolean).join('\n'),
     scope: page,
-    ...(url ? { url } : {}),
-    ...(updatedAt ? { updatedAt } : {}),
+    ...filled({ url: threadUrl(options, page, thread.id), updatedAt: changedAt(thread, comments) }),
     shared: {
       type: 'thread',
       title,
       container: page,
-      ...(author ? { author: ref('user', author) } : {}),
-      ...(startedAt ? { startedAt } : {}),
+      ...filled({ author: userRef(author), startedAt: iso(a.createdAt) }),
       // `outdated` is an open thread whose text is gone from the page: it is not resolved.
       resolved: state === 'resolved',
     },
@@ -191,12 +211,8 @@ export function commentToRecord(
   options: RecordOptions = {},
 ): MirrorRecord {
   const a = comment.attributes
-  const body = isString(a.body) ? a.body : ''
+  const body = text(a.body)
   const threadId = related(comment, 'thread')
-  const author = related(comment, 'author')
-  const sentAt = iso(a.createdAt)
-  const updatedAt = latest(a.createdAt, a.editedAt)
-  const url = page && threadId ? threadUrl(options, page, threadId) : undefined
   return {
     connector: CONNECTOR,
     type: 'comment',
@@ -205,22 +221,31 @@ export function commentToRecord(
       id: comment.id,
       ...(a as Record<string, Json>),
       thread: threadId ?? null,
-      author: author ?? null,
+      author: related(comment, 'author') ?? null,
       page: page ?? null,
     },
     text: body,
-    ...(page ? { scope: page } : {}),
-    ...(url ? { url } : {}),
-    ...(updatedAt ? { updatedAt } : {}),
-    // Lumberyard keeps a deleted comment, with an empty body and `deleted: true`.
-    ...(a.deleted === true ? { deleted: true } : {}),
-    shared: {
-      type: 'message',
-      body,
-      ...(author ? { author: ref('user', author) } : {}),
-      ...(threadId ? { thread: ref('thread', threadId) } : {}),
-      ...(sentAt ? { sentAt } : {}),
-    },
+    ...filled({
+      scope: page,
+      url: page && threadId && threadUrl(options, page, threadId),
+      updatedAt: latest(a.createdAt, a.editedAt),
+      // Lumberyard keeps a deleted comment, with an empty body and `deleted: true`.
+      deleted: a.deleted === true,
+    }),
+    shared: messageOf(comment, body),
+  }
+}
+
+function messageOf(comment: Resource, body: string): SharedRecord {
+  const threadId = related(comment, 'thread')
+  return {
+    type: 'message',
+    body,
+    ...filled({
+      author: userRef(related(comment, 'author')),
+      thread: threadId && ref('thread', threadId),
+      sentAt: iso(comment.attributes.createdAt),
+    }),
   }
 }
 
@@ -232,44 +257,54 @@ export const NOTE_STATES: Readonly<Record<string, WorkItem['state']>> = {
   superseded: 'cancelled',
 }
 
+function noteState(status: string): WorkItem['state'] {
+  return Object.hasOwn(NOTE_STATES, status) ? NOTE_STATES[status] : 'open'
+}
+
+function noteText(note: Resource, title: string, status: string): string {
+  const { project, group, publish } = note.attributes
+  const inGroup = text(group) && `, group ${text(group)}`
+  const { prUrl } = object(publish)
+  return [
+    title,
+    `Note in ${text(project)}${inGroup}`,
+    `Status ${status}`,
+    isString(prUrl) ? `Pull request ${prUrl}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
 /** A `document` resource: a note. The text of the note is not in it. The scope is the project. */
 export function documentToRecord(document: Resource, options: RecordOptions = {}): MirrorRecord {
   const a = document.attributes
-  const title = isString(a.title) && a.title !== '' ? a.title : 'Untitled note'
-  const project = isString(a.project) ? a.project : ''
-  const group = isString(a.group) ? a.group : ''
-  const status = isString(a.status) ? a.status : 'draft'
-  const publish = isPlainObject(a.publish) ? a.publish : {}
+  const title = text(a.title) || 'Untitled note'
+  const group = text(a.group)
+  const status = text(a.status, 'draft')
   const owner = related(document, 'owner')
-  const createdAt = iso(a.createdAt)
-  const updatedAt = latest(a.updatedAt, a.createdAt)
-  const url = noteUrl(options, document.id)
   return {
     connector: CONNECTOR,
     type: 'document',
     id: document.id,
     data: { id: document.id, ...(a as Record<string, Json>), owner: owner ?? null },
     title,
-    text: [
-      title,
-      `Note in ${project}${group ? `, group ${group}` : ''}`,
-      `Status ${status}`,
-      isString(publish.prUrl) ? `Pull request ${publish.prUrl}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n'),
-    ...(project ? { scope: project } : {}),
-    ...(url ? { url } : {}),
-    ...(updatedAt ? { updatedAt } : {}),
+    text: noteText(document, title, status),
+    ...filled({
+      scope: text(a.project),
+      url: noteUrl(options, document.id),
+      updatedAt: latest(a.updatedAt, a.createdAt),
+    }),
     shared: {
       type: 'work-item',
       title,
       kind: 'note',
-      state: NOTE_STATES[status] ?? 'open',
+      state: noteState(status),
       stateLabel: status,
-      ...(owner ? { author: ref('user', owner) } : {}),
-      ...(group ? { labels: [group] } : {}),
-      ...(createdAt ? { createdAt } : {}),
+      ...filled({
+        author: userRef(owner),
+        labels: group && [group],
+        createdAt: iso(a.createdAt),
+      }),
     },
   }
 }
