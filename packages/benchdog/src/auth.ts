@@ -33,21 +33,24 @@ function text(value: unknown): string | undefined {
   return isString(value) && value.trim() !== '' ? value.trim() : undefined
 }
 
-/** Checks a base URL and removes the `/` at its end. */
-export function normalizeBaseUrl(value: string, what = 'baseUrl'): string {
-  let url: URL
+function parseUrl(value: string, what: string): URL {
   try {
-    url = new URL(value)
+    return new URL(value)
   } catch {
     throw new BiscuitError('CONFIG', `Benchdog: the setting \`${what}\` is not a URL.`)
   }
+}
+
+/** Checks a base URL and removes the `/` at its end. */
+export function normalizeBaseUrl(value: string, what = 'baseUrl'): string {
+  const url = parseUrl(value, what)
   if (url.protocol !== 'https:' && url.protocol !== 'http:') {
     throw new BiscuitError(
       'CONFIG',
       `Benchdog: the setting \`${what}\` must be an http or https URL.`,
     )
   }
-  if (url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '') {
+  if ([url.username, url.password, url.search, url.hash].some(part => part !== '')) {
     throw new BiscuitError(
       'CONFIG',
       `Benchdog: the setting \`${what}\` must have no user, password, query or fragment.`,
@@ -91,7 +94,15 @@ export const authorize: Authorize = (request, credentials, connection) => {
   setToken(request.headers, header, scheme, credentials.accessToken)
 }
 
-async function identify(context: AuthContext, credentials: Credentials): Promise<Identity> {
+/** The settings of a connection, checked. */
+interface Place {
+  readonly baseUrl: string
+  readonly dashboardUrl: string | undefined
+  readonly header: string
+  readonly scheme: string
+}
+
+function placeOf(context: AuthContext, credentials: Credentials): Place {
   const settings = context.settings as BenchdogSettings & Readonly<Record<string, Json>>
   // A base URL next to the pasted token wins over the setting of the connector.
   const rawBase = text(credentials.extra?.baseUrl) ?? text(settings.baseUrl)
@@ -108,12 +119,30 @@ async function identify(context: AuthContext, credentials: Credentials): Promise
   if (!HEADER_NAME.test(header)) {
     throw new BiscuitError('CONFIG', 'Benchdog: the setting `authHeader` is not a header name.')
   }
+  return { baseUrl, dashboardUrl, header, scheme }
+}
+
+/** The headers of `GET /me`, with the token. */
+function headersOf({ header, scheme }: Place, credentials: Credentials): Headers {
   if (!credentials.accessToken) {
     throw new BiscuitError('INVALID_INPUT', 'Benchdog: the token is missing.')
   }
   const headers = new Headers({ accept: 'application/json', ...SOURCE_HEADER })
-  setToken(headers, header, scheme, credentials.accessToken)
+  try {
+    setToken(headers, header, scheme, credentials.accessToken)
+  } catch {
+    // The error of `Headers` shows the value.
+    throw new BiscuitError(
+      'INVALID_INPUT',
+      'Benchdog: the token has a character that a header cannot hold.',
+    )
+  }
 
+  return headers
+}
+
+/** Reads `GET /me`. Throws when the host app refuses the token or gives a fault. */
+async function readMe(context: AuthContext, baseUrl: string, headers: Headers): Promise<unknown> {
   let response: Response
   try {
     response = await context.fetch(`${baseUrl}/me`, { headers })
@@ -132,17 +161,37 @@ async function identify(context: AuthContext, credentials: Credentials): Promise
       status: response.status,
     })
   }
-  const me: unknown = await response.json().catch(() => undefined)
-  const user = isPlainObject(me) && isPlainObject(me.user) ? me.user : undefined
-  if (!user || !isString(user.id) || user.id === '') {
+  return response.json().catch(() => undefined) as Promise<unknown>
+}
+
+type Fields = Readonly<Record<string, unknown>>
+
+/** The user in the answer of `GET /me`. */
+function userOf(me: Fields): Fields & { id: string } {
+  const { user } = me
+  if (!isPlainObject(user) || !isString(user.id) || user.id === '') {
     throw new BiscuitError('UPSTREAM', 'Benchdog: GET /me returned no user id.')
   }
-  const roles: Record<string, Json> = {}
-  if (isPlainObject(me) && isPlainObject(me.roles)) {
-    for (const [environment, role] of Object.entries(me.roles)) {
-      if (isString(role)) roles[environment] = role
-    }
+  return { ...user, id: user.id }
+}
+
+/** The role in each environment. */
+function rolesOf(me: Fields): Record<string, string> {
+  const roles: Record<string, string> = {}
+  if (!isPlainObject(me.roles)) return roles
+  for (const [environment, role] of Object.entries(me.roles)) {
+    if (isString(role)) roles[environment] = role
   }
+  return roles
+}
+
+async function identify(context: AuthContext, credentials: Credentials): Promise<Identity> {
+  const place = placeOf(context, credentials)
+  const { baseUrl, dashboardUrl } = place
+  const answer = await readMe(context, baseUrl, headersOf(place, credentials))
+  const me = isPlainObject(answer) ? answer : {}
+  const user = userOf(me)
+  const roles = rolesOf(me)
   const account = accountOf(baseUrl)
   const name = isString(user.name) && user.name !== '' ? user.name : user.id
   return {
@@ -150,12 +199,12 @@ async function identify(context: AuthContext, credentials: Credentials): Promise
     account,
     accountLabel: `${name} at ${account}`,
     // The role in each environment, as `<environment>:<role>`.
-    scopes: Object.entries(roles).map(([environment, role]) => `${environment}:${String(role)}`),
+    scopes: Object.entries(roles).map(([environment, role]) => `${environment}:${role}`),
     meta: {
       baseUrl,
       ...(dashboardUrl ? { dashboardUrl } : {}),
-      authHeader: header,
-      authScheme: scheme,
+      authHeader: place.header,
+      authScheme: place.scheme,
       userId: user.id,
       ...(isString(user.name) ? { userName: user.name } : {}),
       roles,

@@ -26,16 +26,20 @@ const reason = {
   description: 'Why. Benchdog writes it to the audit log of the Observe config.',
 } as const
 
-function operation(
-  name: string,
-  method: RestOperation['method'],
-  path: string,
-  risk: Risk,
-  title: string,
-  description: string,
-  params: RestOperation['params'],
-  input: JsonSchema,
-): RestOperation {
+/** The parts of an action that differ. `operation` adds the rest. */
+interface Route {
+  readonly name: string
+  readonly method: RestOperation['method']
+  readonly path: string
+  readonly risk: Risk
+  readonly title: string
+  readonly description: string
+  readonly params: RestOperation['params']
+  readonly input: JsonSchema
+}
+
+function operation(route: Route): RestOperation {
+  const { name, method, path, risk, title, description, params, input } = route
   return {
     kind: 'rest',
     name: `benchdog.observe.${name}`,
@@ -53,15 +57,16 @@ function operation(
 }
 
 export const undocumented: readonly RestOperation[] = [
-  operation(
-    'listIssues',
-    'GET',
-    '/observe/issues',
-    'read',
-    'List the error issues',
-    'Lists the error groups (issues) of an environment, each with its count, first and last time, and state. The default range is the last 14 days.',
-    { environment: 'query', state: 'query', from: 'query', to: 'query' },
-    {
+  operation({
+    name: 'listIssues',
+    method: 'GET',
+    path: '/observe/issues',
+    risk: 'read',
+    title: 'List the error issues',
+    description:
+      'Lists the error groups (issues) of an environment, each with its count, first and last time, and state. The default range is the last 14 days.',
+    params: { environment: 'query', state: 'query', from: 'query', to: 'query' },
+    input: {
       type: 'object',
       required: ['environment'],
       properties: {
@@ -71,16 +76,23 @@ export const undocumented: readonly RestOperation[] = [
         to,
       },
     },
-  ),
-  operation(
-    'getIssue',
-    'GET',
-    '/observe/issues/{fingerprint}',
-    'read',
-    'Get an error issue',
-    'Reads one issue by its fingerprint, with its newest error records and their stack frames.',
-    { fingerprint: 'path', environment: 'query', from: 'query', to: 'query', limit: 'query' },
-    {
+  }),
+  operation({
+    name: 'getIssue',
+    method: 'GET',
+    path: '/observe/issues/{fingerprint}',
+    risk: 'read',
+    title: 'Get an error issue',
+    description:
+      'Reads one issue by its fingerprint, with its newest error records and their stack frames.',
+    params: {
+      fingerprint: 'path',
+      environment: 'query',
+      from: 'query',
+      to: 'query',
+      limit: 'query',
+    },
+    input: {
       type: 'object',
       required: ['fingerprint', 'environment'],
       properties: {
@@ -91,16 +103,17 @@ export const undocumented: readonly RestOperation[] = [
         limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
       },
     },
-  ),
-  operation(
-    'setIssueState',
-    'PUT',
-    '/observe/issues/{fingerprint}',
-    'write',
-    'Set the state of an error issue',
-    'Marks an issue open, resolved or ignored. `release` is the release with the fix, only for `resolved`. Needs the editor role.',
-    { fingerprint: 'path' },
-    {
+  }),
+  operation({
+    name: 'setIssueState',
+    method: 'PUT',
+    path: '/observe/issues/{fingerprint}',
+    risk: 'write',
+    title: 'Set the state of an error issue',
+    description:
+      'Marks an issue open, resolved or ignored. `release` is the release with the fix, only for `resolved`. Needs the editor role.',
+    params: { fingerprint: 'path' },
+    input: {
       type: 'object',
       required: ['fingerprint', 'environment', 'state', 'reason'],
       properties: {
@@ -111,50 +124,54 @@ export const undocumented: readonly RestOperation[] = [
         reason,
       },
     },
-  ),
-  operation(
-    'listSourceMapReleases',
-    'GET',
-    '/observe/releases',
-    'read',
-    'List the releases with source maps',
-    'Lists the releases of an environment that have uploaded source maps. A host with no source map store answers 404.',
-    { environment: 'query' },
-    { type: 'object', required: ['environment'], properties: { environment } },
-  ),
-  operation(
-    'listCodeReleases',
-    'GET',
-    '/observe/code/releases',
-    'read',
-    'List the code metadata of the releases',
-    'Lists the repository, the commit and the path maps of each release and service, the newest release first.',
-    { environment: 'query' },
-    { type: 'object', required: ['environment'], properties: { environment } },
-  ),
-  operation(
-    'getRelease',
-    'GET',
-    '/observe/releases/{release}',
-    'read',
-    'Get the code metadata of a release',
-    'Reads the repository, the commit and the path maps of each service of one release.',
-    { release: 'path', environment: 'query' },
-    {
+  }),
+  operation({
+    name: 'listSourceMapReleases',
+    method: 'GET',
+    path: '/observe/releases',
+    risk: 'read',
+    title: 'List the releases with source maps',
+    description:
+      'Lists the releases of an environment that have uploaded source maps. A host with no source map store answers 404.',
+    params: { environment: 'query' },
+    input: { type: 'object', required: ['environment'], properties: { environment } },
+  }),
+  operation({
+    name: 'listCodeReleases',
+    method: 'GET',
+    path: '/observe/code/releases',
+    risk: 'read',
+    title: 'List the code metadata of the releases',
+    description:
+      'Lists the repository, the commit and the path maps of each release and service, the newest release first.',
+    params: { environment: 'query' },
+    input: { type: 'object', required: ['environment'], properties: { environment } },
+  }),
+  operation({
+    name: 'getRelease',
+    method: 'GET',
+    path: '/observe/releases/{release}',
+    risk: 'read',
+    title: 'Get the code metadata of a release',
+    description:
+      'Reads the repository, the commit and the path maps of each service of one release.',
+    params: { release: 'path', environment: 'query' },
+    input: {
       type: 'object',
       required: ['release', 'environment'],
       properties: { release: { type: 'string' }, environment },
     },
-  ),
-  operation(
-    'putRelease',
-    'PUT',
-    '/observe/releases/{release}',
-    'write',
-    'Set the code metadata of a release',
-    'Sets the repository URL, the commit and the path maps of one service in one release. Needs the editor role.',
-    { release: 'path' },
-    {
+  }),
+  operation({
+    name: 'putRelease',
+    method: 'PUT',
+    path: '/observe/releases/{release}',
+    risk: 'write',
+    title: 'Set the code metadata of a release',
+    description:
+      'Sets the repository URL, the commit and the path maps of one service in one release. Needs the editor role.',
+    params: { release: 'path' },
+    input: {
       type: 'object',
       required: ['release', 'environment', 'service', 'reason'],
       properties: {
@@ -178,16 +195,17 @@ export const undocumented: readonly RestOperation[] = [
         reason,
       },
     },
-  ),
-  operation(
-    'putAlertRule',
-    'PUT',
-    '/observe/alerts/rules/{id}',
-    'write',
-    'Add or change an alert rule',
-    'Adds or changes an alert rule of an environment. A rule that fires sends a message to its channels. Needs the editor role.',
-    { id: 'path' },
-    {
+  }),
+  operation({
+    name: 'putAlertRule',
+    method: 'PUT',
+    path: '/observe/alerts/rules/{id}',
+    risk: 'write',
+    title: 'Add or change an alert rule',
+    description:
+      'Adds or changes an alert rule of an environment. A rule that fires sends a message to its channels. Needs the editor role.',
+    params: { id: 'path' },
+    input: {
       type: 'object',
       required: ['id', 'environment', 'rule', 'reason'],
       properties: {
@@ -207,15 +225,16 @@ export const undocumented: readonly RestOperation[] = [
         reason,
       },
     },
-  ),
-  operation(
-    'listReplays',
-    'GET',
-    '/observe/replays',
-    'read',
-    'List the session replays',
-    'Lists the session replays of an environment. Give `from` and `to`, or `days` (1, 7 or 30; default 7). Filter with `q`, `signal` and `minDurationMs`.',
-    {
+  }),
+  operation({
+    name: 'listReplays',
+    method: 'GET',
+    path: '/observe/replays',
+    risk: 'read',
+    title: 'List the session replays',
+    description:
+      'Lists the session replays of an environment. Give `from` and `to`, or `days` (1, 7 or 30; default 7). Filter with `q`, `signal` and `minDurationMs`.',
+    params: {
       environment: 'query',
       from: 'query',
       to: 'query',
@@ -224,7 +243,7 @@ export const undocumented: readonly RestOperation[] = [
       signal: 'query',
       minDurationMs: 'query',
     },
-    {
+    input: {
       type: 'object',
       required: ['environment'],
       properties: {
@@ -241,47 +260,49 @@ export const undocumented: readonly RestOperation[] = [
         minDurationMs: { type: 'number', minimum: 0 },
       },
     },
-  ),
-  operation(
-    'getReplayTraces',
-    'GET',
-    '/observe/replays/{replayId}/traces',
-    'read',
-    'List the traces of a session replay',
-    'Lists the traces that belong to one session replay.',
-    { replayId: 'path', environment: 'query' },
-    {
+  }),
+  operation({
+    name: 'getReplayTraces',
+    method: 'GET',
+    path: '/observe/replays/{replayId}/traces',
+    risk: 'read',
+    title: 'List the traces of a session replay',
+    description: 'Lists the traces that belong to one session replay.',
+    params: { replayId: 'path', environment: 'query' },
+    input: {
       type: 'object',
       required: ['replayId', 'environment'],
       properties: { replayId: { type: 'string' }, environment },
     },
-  ),
-  operation(
-    'getReplayErrors',
-    'GET',
-    '/observe/replays/{replayId}/errors',
-    'read',
-    'List the errors of a session replay',
-    'Lists the error records of one session replay, each with its issue fingerprint, its trace and its stack frames.',
-    { replayId: 'path', environment: 'query' },
-    {
+  }),
+  operation({
+    name: 'getReplayErrors',
+    method: 'GET',
+    path: '/observe/replays/{replayId}/errors',
+    risk: 'read',
+    title: 'List the errors of a session replay',
+    description:
+      'Lists the error records of one session replay, each with its issue fingerprint, its trace and its stack frames.',
+    params: { replayId: 'path', environment: 'query' },
+    input: {
       type: 'object',
       required: ['replayId', 'environment'],
       properties: { replayId: { type: 'string' }, environment },
     },
-  ),
-  operation(
-    'getAiUsage',
-    'GET',
-    '/observe/ai',
-    'read',
-    'Get the AI model usage',
-    'Reads the usage of each AI model in a time range of an environment, from the telemetry.',
-    { environment: 'query', from: 'query', to: 'query' },
-    {
+  }),
+  operation({
+    name: 'getAiUsage',
+    method: 'GET',
+    path: '/observe/ai',
+    risk: 'read',
+    title: 'Get the AI model usage',
+    description:
+      'Reads the usage of each AI model in a time range of an environment, from the telemetry.',
+    params: { environment: 'query', from: 'query', to: 'query' },
+    input: {
       type: 'object',
       required: ['environment', 'from', 'to'],
       properties: { environment, from, to },
     },
-  ),
+  }),
 ]

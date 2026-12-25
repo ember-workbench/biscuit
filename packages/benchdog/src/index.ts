@@ -32,7 +32,11 @@ export function rateLimit(response: { status: number; headers: Headers }): RateL
   if (!isString(value) || value.trim() === '') return { remaining: 0 }
   const seconds = Number(value)
   const at = Number.isFinite(seconds) ? Date.now() + Math.max(0, seconds) * 1000 : Date.parse(value)
-  return Number.isNaN(at) ? { remaining: 0 } : { remaining: 0, resetAt: new Date(at).toISOString() }
+  const reset = new Date(at)
+  // A time that no date can hold is no time.
+  return Number.isNaN(reset.getTime())
+    ? { remaining: 0 }
+    : { remaining: 0, resetAt: reset.toISOString() }
 }
 
 /** Makes the connector. Use it when you want flag URLs of your dashboard to become links. */

@@ -55,22 +55,29 @@ interface State {
   readonly before?: number
 }
 
+/** The value of a cursor. `undefined`: it is not JSON. */
+function parsed(cursor: string): unknown {
+  try {
+    return JSON.parse(cursor) as unknown
+  } catch {
+    return undefined
+  }
+}
+
+const isPhase = (phase: unknown): boolean => phase === 'backfill' || phase === 'poll'
+
 function readState(cursor: string | undefined): State | undefined {
   if (cursor === undefined) return undefined
-  let value: unknown
-  try {
-    value = JSON.parse(cursor)
-  } catch {
-    value = undefined
-  }
-  if (
-    !isPlainObject(value) ||
-    (value.phase !== 'backfill' && value.phase !== 'poll') ||
-    !isPlainObject(value.seqs)
-  ) {
+  const value = parsed(cursor)
+  if (!isPlainObject(value) || !isPhase(value.phase) || !isPlainObject(value.seqs)) {
     throw new BiscuitError('INVALID_INPUT', 'Benchdog: the sync cursor is not valid.')
   }
   return value as unknown as State
+}
+
+/** The newest `seq` that the mirror has. `undefined`: the environment is new. */
+function seqOf({ seqs }: State, environment: string): number | undefined {
+  return Object.hasOwn(seqs, environment) ? seqs[environment] : undefined
 }
 
 function path(...parts: string[]): string {
@@ -235,6 +242,71 @@ function splitId(id: string): [string, string] | undefined {
   return at > 0 && at < id.length - 1 ? [id.slice(0, at), id.slice(at + 1)] : undefined
 }
 
+interface News {
+  readonly changes: Change[]
+  /** The newest `seq` that these changes hold. */
+  readonly top: number
+}
+
+/** The whole flag set. No change, when the token can read the audit log only. */
+async function readableChanges(context: SyncContext, environment: string): Promise<Change[]> {
+  try {
+    return await flagSetChanges(context, environment)
+  } catch (error) {
+    return nothingWithNoAccess(error) ?? []
+  }
+}
+
+/** What changed in an environment after `last`. Each flag and each segment, when it is new. */
+async function flagNews(
+  context: SyncContext,
+  environment: string,
+  last: number | undefined,
+): Promise<News> {
+  if (last === undefined) {
+    // A new environment. Read the newest `seq` first: a change between the two reads is
+    // then read again by the next poll, and an upsert of the same flag is harmless.
+    const top = await topSeq(context, environment)
+    return { changes: await readableChanges(context, environment), top }
+  }
+  const { entries, top, overflow } = await tail(context, environment, last)
+  const changes = entries.flatMap(entry => entryChanges(entry, recordOptions(context)))
+  if (!overflow) return { changes, top }
+  // Too many entries to replay: read the whole flag set. A delete in the part that was
+  // not read stays in the mirror until the next backfill.
+  return { changes: [...(await readableChanges(context, environment)), ...changes], top }
+}
+
+/** For a `catch`: a record that the token cannot read is not there. */
+function nothingWithNoAccess(error: unknown): undefined {
+  if (noAccess(error)) return undefined
+  throw error
+}
+
+async function readFlag(
+  context: SyncContext,
+  environment: string,
+  key: string,
+): Promise<MirrorRecord | undefined> {
+  const url = path('environments', environment, 'flags', key)
+  const { data } = await context.http.request({ url })
+  if (!isPlainObject(data)) return undefined
+  return flagToRecord(environment, { ...data, key }, recordOptions(context))
+}
+
+/** No route reads one segment, so this reads the flag set. */
+async function readSegment(
+  context: SyncContext,
+  environment: string,
+  key: string,
+): Promise<MirrorRecord | undefined> {
+  const url = path('environments', environment, 'flags')
+  const { data } = await context.http.request({ url })
+  const segments = isPlainObject(data) && isPlainObject(data.segments) ? data.segments : {}
+  if (!Object.hasOwn(segments, key)) return undefined
+  return segmentToRecord(environment, key, segments[key])
+}
+
 const flags: SyncResource = {
   name: 'flags',
   types: ['flag', 'segment'],
@@ -244,54 +316,20 @@ const flags: SyncResource = {
     const state = await begin(context, cursor)
     const environment = state.envs[state.index]
     if (environment === undefined) return advance(state, state.envs, state.index, [])
-    const last = state.seqs[environment]
-    let changes: Change[] = []
-    let top = last
-    try {
-      if (last === undefined) {
-        // A new environment. Read the newest `seq` first: a change between the two reads is
-        // then read again by the next poll, and an upsert of the same flag is harmless.
-        top = await topSeq(context, environment)
-        changes = await flagSetChanges(context, environment)
-      } else {
-        const news = await tail(context, environment, last)
-        top = news.top
-        changes = news.entries.flatMap(entry => entryChanges(entry, recordOptions(context)))
-        // Too many entries to replay: read the whole flag set. A delete in the part that was
-        // not read stays in the mirror until the next backfill.
-        if (news.overflow) changes = [...(await flagSetChanges(context, environment)), ...changes]
-      }
-    } catch (error) {
+    const last = seqOf(state, environment)
+    const { changes, top } = await flagNews(context, environment, last).catch((error: unknown) => {
       // The token has no role in this environment, or the environment is gone: skip it.
       if (!noAccess(error)) throw error
-    }
+      return { changes: [], top: last }
+    })
     const seqs = top === undefined ? state.seqs : { ...state.seqs, [environment]: top }
     return advance({ ...state, seqs }, state.envs, state.index, changes)
   },
   async fetch(context, target): Promise<MirrorRecord | undefined> {
     const parts = splitId(target.id)
     if (!parts) return undefined
-    const [environment, key] = parts
-    try {
-      if (target.type === 'flag') {
-        const { data } = await context.http.request({
-          url: path('environments', environment, 'flags', key),
-        })
-        return isPlainObject(data)
-          ? flagToRecord(environment, { ...data, key }, recordOptions(context))
-          : undefined
-      }
-      const { data } = await context.http.request({
-        url: path('environments', environment, 'flags'),
-      })
-      const segments = isPlainObject(data) && isPlainObject(data.segments) ? data.segments : {}
-      return Object.hasOwn(segments, key)
-        ? segmentToRecord(environment, key, segments[key])
-        : undefined
-    } catch (error) {
-      if (noAccess(error)) return undefined
-      throw error
-    }
+    const read = target.type === 'flag' ? readFlag : readSegment
+    return read(context, ...parts).catch(nothingWithNoAccess)
   },
 }
 
@@ -306,6 +344,55 @@ function cutoff(context: SyncContext): number {
 
 const upsertEntry = (entry: Entry): Change => ({ op: 'upsert', record: auditEntryToRecord(entry) })
 
+/** The state of a pass, with its environments. */
+type Pass = Awaited<ReturnType<typeof begin>>
+
+/** The entries that are not older than the age in the settings. One with no time stays. */
+function keptEntries(context: SyncContext, entries: readonly Entry[]): Entry[] {
+  const oldest = cutoff(context)
+  return entries.filter(entry => {
+    const at = isString(entry.at) ? Date.parse(entry.at) : Number.NaN
+    return Number.isNaN(at) || at >= oldest
+  })
+}
+
+/** One page of the backfill of an environment: the newest entries first. */
+async function auditBackfill(
+  context: SyncContext,
+  state: Pass,
+  environment: string,
+): Promise<SyncPage> {
+  const { phase, envs, index, before } = state
+  const limit = pageSize(context)
+  const query = before === undefined ? { limit } : { limit, before }
+  const { entries, next } = await auditPage(context, environment, query)
+  const kept = keptEntries(context, entries)
+  // The first page of an environment gives its newest `seq`.
+  const top = before === undefined ? entries[0]?.seq : seqOf(state, environment)
+  const seqs = { ...state.seqs, [environment]: top ?? 0 }
+  const changes = kept.map(upsertEntry)
+  if (next === undefined || kept.length < entries.length) {
+    return advance({ ...state, seqs }, envs, index, changes)
+  }
+  const cursor = JSON.stringify({ phase, envs, index, seqs, before: next } satisfies State)
+  return { changes, done: false, cursor }
+}
+
+async function auditPull(
+  context: SyncContext,
+  state: Pass,
+  environment: string,
+): Promise<SyncPage> {
+  const last = seqOf(state, environment)
+  // With a `before`, a new environment is in the middle of its backfill.
+  if (state.phase !== 'poll' || last === undefined || state.before !== undefined) {
+    return auditBackfill(context, state, environment)
+  }
+  const { entries, top } = await tail(context, environment, last)
+  const seqs = { ...state.seqs, [environment]: top }
+  return advance({ ...state, seqs }, state.envs, state.index, entries.map(upsertEntry))
+}
+
 const audit: SyncResource = {
   name: 'audit',
   types: ['audit_entry'],
@@ -314,45 +401,8 @@ const audit: SyncResource = {
     const state = await begin(context, cursor)
     const environment = state.envs[state.index]
     if (environment === undefined) return advance(state, state.envs, state.index, [])
-    const last = state.seqs[environment]
     try {
-      if (state.phase === 'poll' && last !== undefined) {
-        const news = await tail(context, environment, last)
-        return advance(
-          { ...state, seqs: { ...state.seqs, [environment]: news.top } },
-          state.envs,
-          state.index,
-          news.entries.map(upsertEntry),
-        )
-      }
-      // The backfill of one environment: newest first, one page for each pull.
-      const page = await auditPage(context, environment, {
-        limit: pageSize(context),
-        ...(state.before === undefined ? {} : { before: state.before }),
-      })
-      const oldest = cutoff(context)
-      const kept = page.entries.filter(entry => {
-        const at = isString(entry.at) ? Date.parse(entry.at) : Number.NaN
-        return Number.isNaN(at) || at >= oldest
-      })
-      // The first page of an environment gives its newest `seq`.
-      const top = state.before === undefined ? (page.entries[0]?.seq ?? 0) : (last ?? 0)
-      const seqs = { ...state.seqs, [environment]: top }
-      const changes = kept.map(upsertEntry)
-      if (page.next !== undefined && kept.length === page.entries.length) {
-        return {
-          changes,
-          done: false,
-          cursor: JSON.stringify({
-            phase: state.phase,
-            envs: state.envs,
-            index: state.index,
-            seqs,
-            before: page.next,
-          } satisfies State),
-        }
-      }
-      return advance({ ...state, seqs }, state.envs, state.index, changes)
+      return await auditPull(context, state, environment)
     } catch (error) {
       if (!noAccess(error)) throw error
       return advance(state, state.envs, state.index, [])
@@ -368,8 +418,7 @@ const audit: SyncResource = {
       const entry = page.entries.find(candidate => candidate.seq === seq)
       return entry ? auditEntryToRecord(entry) : undefined
     } catch (error) {
-      if (noAccess(error)) return undefined
-      throw error
+      return nothingWithNoAccess(error)
     }
   },
 }
@@ -378,12 +427,26 @@ const audit: SyncResource = {
 
 function pendingOf(cursor: string | undefined): readonly string[] {
   if (cursor === undefined) return []
+  const value = parsed(cursor)
+  return isPlainObject(value) && isArray(value.pending) ? value.pending.filter(isString) : []
+}
+
+type Approval = Readonly<Record<string, unknown>> & { id: string }
+
+const isApproval = (value: unknown): value is Approval =>
+  isPlainObject(value) && isString(value.id) && value.id !== ''
+
+/** The open approval requests of an environment. None, when the token has no access to it. */
+async function pendingApprovals(context: SyncContext, environment: string): Promise<Approval[]> {
+  let data: unknown
   try {
-    const value: unknown = JSON.parse(cursor)
-    return isPlainObject(value) && isArray(value.pending) ? value.pending.filter(isString) : []
-  } catch {
-    return []
+    ;({ data } = await context.http.request({
+      url: path('environments', environment, 'approvals'),
+    }))
+  } catch (error) {
+    return nothingWithNoAccess(error) ?? []
   }
+  return isPlainObject(data) && isArray(data.approvals) ? data.approvals.filter(isApproval) : []
 }
 
 const approvals: SyncResource = {
@@ -394,22 +457,8 @@ const approvals: SyncResource = {
     const changes: Change[] = []
     const pending: string[] = []
     for (const environment of await environmentNames(context)) {
-      let data: unknown
-      try {
-        ;({ data } = await context.http.request({
-          url: path('environments', environment, 'approvals'),
-        }))
-      } catch (error) {
-        if (noAccess(error)) continue
-        throw error
-      }
-      const list = isPlainObject(data) && isArray(data.approvals) ? data.approvals : []
-      for (const approval of list) {
-        if (!isPlainObject(approval) || !isString(approval.id) || approval.id === '') continue
-        changes.push({
-          op: 'upsert',
-          record: approvalToRecord({ environment, ...approval }),
-        })
+      for (const approval of await pendingApprovals(context, environment)) {
+        changes.push({ op: 'upsert', record: approvalToRecord({ environment, ...approval }) })
         pending.push(approval.id)
       }
     }
