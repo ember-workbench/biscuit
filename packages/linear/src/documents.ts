@@ -155,16 +155,10 @@ export const STATE_FIELDS = `fragment StateFields on WorkflowState {
 const PAGE = 'pageInfo { hasNextPage endCursor }'
 
 /** The variables of each Relay list: `first`, `after`, `filter`, `includeArchived`, `orderBy`. */
-function listDocument(
-  name: string,
-  field: string,
-  filterType: string,
-  fragment: string,
-  extraArgs = '',
-): string {
+function listDocument(name: string, field: string, filterType: string, fragment: string): string {
   const fragmentName = /fragment (\w+)/.exec(fragment)?.[1] ?? ''
   return `query ${name}($first: Int, $after: String, $filter: ${filterType}, $includeArchived: Boolean, $orderBy: PaginationOrderBy) {
-  ${field}(first: $first, after: $after, filter: $filter, includeArchived: $includeArchived, orderBy: $orderBy${extraArgs}) {
+  ${field}(first: $first, after: $after, filter: $filter, includeArchived: $includeArchived, orderBy: $orderBy) {
     nodes { ...${fragmentName} }
     ${PAGE}
   }

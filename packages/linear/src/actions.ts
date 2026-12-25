@@ -7,7 +7,7 @@ import {
 } from '@biscuit-ts/core'
 import is from '@sindresorhus/is'
 import { operations as generated } from './.generated/index.js'
-import { overrides, riskOf } from './overrides.js'
+import { overrides, riskOf, type Override } from './overrides.js'
 
 /**
  * Fields that hold a secret. The generated documents select each scalar, so these come with
@@ -63,6 +63,29 @@ function inputFor(input: JsonSchema, document: string): JsonSchema {
   }
 }
 
+/** The operation with no secret field in its document and in its output schema. */
+function withoutSecretFields(operation: GraphqlOperation): GraphqlOperation {
+  const document = operation.document.replace(SECRET_LINE, '')
+  if (document === operation.document) return operation
+  const { output } = operation
+  return { ...operation, document, ...(output ? { output: withoutSecrets(output) } : {}) }
+}
+
+/** The operation after the review of a person. An own document has no generated output schema. */
+function overridden(operation: GraphqlOperation, override: Override): GraphqlOperation {
+  const { title, description, risk, document, pagination } = override
+  const { output: _output, ...rest } = operation
+  return {
+    ...(document ? rest : operation),
+    title,
+    description,
+    risk,
+    generated: false,
+    ...(document ? { document, input: inputFor(operation.input, document) } : {}),
+    ...(pagination ? { pagination } : {}),
+  }
+}
+
 /**
  * Makes the manifest of the connector from the generated one:
  * 1. takes each secret field out of the documents and the output schemas,
@@ -70,34 +93,14 @@ function inputFor(input: JsonSchema, document: string): JsonSchema {
  * 3. applies the reviewed overrides (`generated: false`).
  */
 export function reviewed(operations: readonly OperationManifest[]): GraphqlOperation[] {
-  return operations.flatMap(operation => {
-    if (operation.kind !== 'graphql') return []
-    let next: GraphqlOperation = { ...operation, risk: riskOf(operation.field, operation.risk) }
-    const document = next.document.replace(SECRET_LINE, '')
-    if (document !== next.document) {
-      next = {
-        ...next,
-        document,
-        ...(next.output ? { output: withoutSecrets(next.output) } : {}),
-      }
-    }
-    const override = overrides[next.name]
-    if (override) {
-      const { output: _output, ...rest } = next
-      next = {
-        ...(override.document ? rest : next),
-        title: override.title,
-        description: override.description,
-        risk: override.risk,
-        generated: false,
-        ...(override.document
-          ? { document: override.document, input: inputFor(next.input, override.document) }
-          : {}),
-        ...(override.pagination ? { pagination: override.pagination } : {}),
-      }
-    }
-    return [next]
-  })
+  return operations
+    .filter(operation => operation.kind === 'graphql')
+    .map(operation => {
+      const risk = riskOf(operation.field, operation.risk)
+      const next = withoutSecretFields({ ...operation, risk })
+      const override = overrides[next.name]
+      return override ? overridden(next, override) : next
+    })
 }
 
 /** Each operation of the Linear schema as data, after the review. */

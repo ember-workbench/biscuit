@@ -46,8 +46,8 @@ export const authorize: Authorize = (request, credentials, connection) => {
   )
 }
 
-/** Asks Linear who the token is. The account is the id of the workspace (the organization). */
-async function whoAmI(context: AuthContext, authorization: string): Promise<Identity> {
+/** Sends the identity query. Throws when Linear gives no answer or refuses the token. */
+async function askIdentity(context: AuthContext, authorization: string): Promise<Response> {
   let response: Response
   try {
     response = await context.fetch(GRAPHQL_URL, {
@@ -68,25 +68,44 @@ async function whoAmI(context: AuthContext, authorization: string): Promise<Iden
       status: response.status,
     })
   }
+  return response
+}
+
+type Fields = Readonly<Record<string, unknown>>
+
+/** The object in a field, or an empty one. */
+function objectIn(parent: unknown, key: string): Fields {
+  const value = is.plainObject(parent) ? parent[key] : undefined
+  return is.plainObject(value) ? value : {}
+}
+
+/** What the connection keeps about the workspace and the person. */
+function metaOf(viewer: Fields, organization: Fields): Record<string, string | boolean> {
+  const meta: Record<string, string | boolean> = {}
+  if (is.nonEmptyString(organization['urlKey'])) meta['urlKey'] = organization['urlKey']
+  if (is.nonEmptyString(viewer['id'])) meta['viewerId'] = viewer['id']
+  if (is.nonEmptyString(viewer['name'])) meta['viewerName'] = viewer['name']
+  if (is.boolean(viewer['app'])) meta['appActor'] = viewer['app']
+  return meta
+}
+
+/** Asks Linear who the token is. The account is the id of the workspace (the organization). */
+async function whoAmI(context: AuthContext, authorization: string): Promise<Identity> {
+  const response = await askIdentity(context, authorization)
   const payload: unknown = await response.json().catch(() => undefined)
-  const data = is.plainObject(payload) && is.plainObject(payload['data']) ? payload['data'] : {}
-  const viewer = is.plainObject(data['viewer']) ? data['viewer'] : {}
-  const organization = is.plainObject(viewer['organization']) ? viewer['organization'] : {}
+  const viewer = objectIn(objectIn(payload, 'data'), 'viewer')
+  const organization = objectIn(viewer, 'organization')
   const account = organization['id']
   if (!response.ok || !is.nonEmptyString(account)) {
     throw new BiscuitError('UPSTREAM', 'Linear did not return the workspace of the token.', {
       status: response.status,
     })
   }
-  const meta: Record<string, string | boolean> = {}
-  if (is.nonEmptyString(organization['urlKey'])) meta['urlKey'] = organization['urlKey']
-  if (is.nonEmptyString(viewer['id'])) meta['viewerId'] = viewer['id']
-  if (is.nonEmptyString(viewer['name'])) meta['viewerName'] = viewer['name']
-  if (is.boolean(viewer['app'])) meta['appActor'] = viewer['app']
+  const accountLabel = organization['name']
   return {
     account,
-    ...(is.nonEmptyString(organization['name']) ? { accountLabel: organization['name'] } : {}),
-    meta,
+    ...(is.nonEmptyString(accountLabel) ? { accountLabel } : {}),
+    meta: metaOf(viewer, organization),
   }
 }
 
