@@ -431,6 +431,9 @@ function namedIssue(
   return null
 }
 
+/** The owner or the name of a repo. GitHub permits 39 and 100 characters. */
+const NAME_PART = '[A-Za-z0-9_.-]{1,100}'
+
 /** The first issue after a magic word in the description. */
 function magicIssue(
   pr: Pick<PullRequest, 'repo' | 'body'>,
@@ -443,7 +446,7 @@ function magicIssue(
   // With no known key, the group matches nothing.
   const ids = [
     `(${alternatives || '(?!)'})-(\\d+)(?!\\d)`,
-    '([A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+)?#(\\d+)(?!\\d)',
+    `(${NAME_PART}\\/${NAME_PART})?#(\\d+)(?!\\d)`,
   ].join('|')
   // One run of spaces has one way to match, so a long run stays fast.
   const magic = new RegExp(`(?<![A-Za-z])(?:${words})\\s*(?::\\s*)?\\[?(?:${ids})`, 'i')

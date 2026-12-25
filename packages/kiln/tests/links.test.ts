@@ -370,6 +370,23 @@ describe('text that a repo or a contributor writes', () => {
     expect(performance.now() - start).toBeLessThan(500)
   })
 
+  it.each([
+    ['many magic words with no space', 'fix.'.repeat(16_000)],
+    ['many magic words before a slash', `${'fix.'.repeat(8_000)}/${'a'.repeat(30_000)}`],
+  ])('reads a long description with %s in a short time', (_name, body) => {
+    const start = performance.now()
+
+    expect(findIssue(pr({ number: 1, body }), new Set(['LAT']))).toBeNull()
+
+    expect(performance.now() - start).toBeLessThan(500)
+  })
+
+  it('keeps the longest name of a GitHub repo', () => {
+    const name = `${'o'.repeat(39)}/${'r'.repeat(100)}`
+
+    expect(findIssue(pr({ number: 1, body: `Fixes ${name}#7` }), new Set())?.id).toBe(`${name}#7`)
+  })
+
   it('keeps the forms with a colon, spaces and a bracket', () => {
     for (const text of ['Fixes LAT-1', 'fixes:LAT-1', 'Fixes  :  [LAT-1]', 'part  of\nLAT-1']) {
       expect(findIssue(pr({ number: 1, body: text }), new Set(['LAT']))?.id, text).toBe('LAT-1')
