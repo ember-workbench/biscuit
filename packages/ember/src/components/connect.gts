@@ -367,6 +367,16 @@ export class BiscuitConnect extends Component<BiscuitConnectSignature> {
     this.busy = undefined
   }
 
+  /**
+   * True when a new client came after `epoch`. An answer of the last client can be of another
+   * person: no text of it shows. The write can be in the list of the new client too, so it loads.
+   */
+  private isLate(epoch: number): boolean {
+    if (epoch === this.biscuit.epoch) return false
+    void this.biscuit.connectionList.reload()
+    return true
+  }
+
   start = async (connector: ConnectorSummary, kind: ConnectionKind): Promise<void> => {
     if (!this.begin(`start:${connector.id}:${kind}`)) return
     try {
@@ -411,6 +421,7 @@ export class BiscuitConnect extends Component<BiscuitConnectSignature> {
     const form = event.target as HTMLFormElement
     const token = String(new FormData(form).get('token') ?? '').trim()
     if (!this.begin(`token:${view.key}`)) return
+    const { epoch } = this.biscuit
     try {
       if (token === '') {
         this.ownFailure = 'Enter a token.'
@@ -424,6 +435,7 @@ export class BiscuitConnect extends Component<BiscuitConnectSignature> {
         }),
       )
       form.reset()
+      if (this.isLate(epoch)) return
       const list = this.biscuit.connectionList
       list.patch(all => [...all.filter(old => old.id !== connection.id), connection])
       this.ownNotice = `${connector.name} is connected as ${connection.accountLabel ?? connection.account}.`
@@ -431,6 +443,10 @@ export class BiscuitConnect extends Component<BiscuitConnectSignature> {
       this.args.onConnected?.(connection.id, connector.id)
       void list.reload()
     } catch (error) {
+      if (this.isLate(epoch)) {
+        form.reset()
+        return
+      }
       // The token never goes in a message.
       const text = errorText(error).split(token).join('[redacted]')
       this.ownFailure = `Could not connect ${connector.name}. ${text}`
@@ -453,9 +469,11 @@ export class BiscuitConnect extends Component<BiscuitConnectSignature> {
   confirmRemove = async (view: ConnectionView): Promise<void> => {
     const { connection } = view
     if (!this.begin(`remove:${connection.id}`)) return
+    const { epoch } = this.biscuit
     try {
       await waitForPromise(this.biscuit.client.connections.remove(connection.id))
       this.confirming = undefined
+      if (this.isLate(epoch)) return
       const list = this.biscuit.connectionList
       list.patch(all => all.filter(old => old.id !== connection.id))
       this.ownNotice = `Removed ${view.label}.`
@@ -463,6 +481,10 @@ export class BiscuitConnect extends Component<BiscuitConnectSignature> {
       this.args.onRemoved?.(connection)
       void list.reload()
     } catch (error) {
+      if (this.isLate(epoch)) {
+        this.confirming = undefined
+        return
+      }
       this.ownFailure = `Could not remove ${view.label}. ${errorText(error)}`
     } finally {
       this.end()

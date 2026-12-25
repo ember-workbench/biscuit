@@ -416,6 +416,89 @@ module('<BiscuitConnect>', function (hooks) {
     await connect.accounts.should.eql(['octocat'])
   })
 
+  /**
+   * A second person signs in while a request of the first one runs: the second person has only
+   * the connection of Bo.
+   */
+  async function signInAsBo(connect: ConnectHarness, connections: Connection[]) {
+    const mine = connection({ id: 'conn-b', account: 'bo', accountLabel: 'Bo' })
+    connections.splice(0, connections.length, mine)
+    biscuitService().configure({ baseUrl: '/biscuit' })
+    await connect.accounts.should.eql(['Bo'])
+  }
+
+  async function showsOnlyBo(connect: ConnectHarness) {
+    await connect.accounts.should.eql(['Bo'])
+    await connect.notice.should.equal('')
+    await connect.failure.should.equal('')
+    await connect.canConnect('GitHub').should.be.true()
+  }
+
+  const late = connection({ id: 'conn-9', connector: 'linear', account: 'ana', accountLabel: 'Ana' })
+  const refused = problemOf(400, 'INVALID_INPUT', 'The service refused the token of Ana.')
+
+  for (const [name, answer] of [
+    ['an answer', () => json({ connection: late }, { status: 201 })],
+    ['an error', () => problem(refused as never)],
+  ] as const) {
+    test(`a new client shows nothing of a token of the last one: ${name}`, async function (assert) {
+      const hold = gate()
+      const connections: Connection[] = []
+      const mocked = await server(connections)
+      await mocked.post('/biscuit/connections/linear/token').reply(async () => {
+        await hold.wait
+        return answer()
+      })
+      const connected: string[] = []
+      const onConnected = (id: string) => connected.push(id)
+      await render(
+        <template><BiscuitConnect @returnUrl="/settings" @onConnected={{onConnected}} /></template>,
+      )
+      const connect = new ConnectHarness(ember())
+      await connect.fillToken('Linear', TOKEN)
+      const submitting = connect.submitToken('Linear')
+      await connect.canConnect('GitHub').should.be.false()
+
+      await signInAsBo(connect, connections)
+      hold.open()
+      await submitting
+      await showsOnlyBo(connect)
+      await connect.tokenValue('Linear').should.equal('')
+      assert.deepEqual(connected, [])
+    })
+  }
+
+  for (const [name, answer] of [
+    ['an answer', () => noContent()],
+    ['an error', () => problem(problemOf(403, 'FORBIDDEN', 'Ana cannot remove it.') as never)],
+  ] as const) {
+    test(`a new client shows nothing of a remove of the last one: ${name}`, async function (assert) {
+      const hold = gate()
+      const connections = [connection()]
+      const mocked = await server(connections)
+      await mocked.delete('/biscuit/connections/:id').reply(async () => {
+        await hold.wait
+        return answer()
+      })
+      const removed: string[] = []
+      const onRemoved = (item: Connection) => removed.push(item.id)
+      await render(
+        <template><BiscuitConnect @returnUrl="/settings" @onRemoved={{onRemoved}} /></template>,
+      )
+      const connect = new ConnectHarness(ember())
+      const row = await connect.connection('octocat')
+      await row.remove()
+      const removing = row.confirmRemove()
+      await connect.canConnect('GitHub').should.be.false()
+
+      await signInAsBo(connect, connections)
+      hold.open()
+      await removing
+      await showsOnlyBo(connect)
+      assert.deepEqual(removed, [])
+    })
+  }
+
   test('Reconnect starts the flow again for a connection that needs it', async function (assert) {
     const mocked = await server([
       connection({ id: 'conn-2', kind: 'install', account: 'acme-org', accountLabel: 'Acme', status: 'needs-reauth' }),
