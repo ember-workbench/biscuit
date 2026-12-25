@@ -39,9 +39,12 @@ const OVERLAP_MS = 60_000
 
 type Query = Readonly<Record<string, string | number | undefined>>
 
-/** `owner/repo`. A part `.` or `..` is no name: it changes the path of a request. */
+/** `.` or `..`. It is no name: it changes the path of a request. */
+const isDots = (part: string): boolean => /^\.\.?$/.test(part)
+
+/** `owner/repo`, with no part `.` or `..`. */
 function isRepoName(text: string): boolean {
-  return /^[^/\s]+\/[^/\s]+$/.test(text) && !text.split('/').some(part => /^\.\.?$/.test(part))
+  return /^[^/\s]+\/[^/\s]+$/.test(text) && !text.split('/').some(isDots)
 }
 
 /** `owner/repo` as two path parts. */
@@ -103,8 +106,9 @@ function parseCursor(cursor: string | undefined, resource: string): Record<strin
 function backfillStart(context: SyncContext, now: Date): string | undefined {
   const setting = context.settings['backfillDays']
   const days = isNumber(setting) && setting >= 0 ? setting : DEFAULT_BACKFILL_DAYS
-  // 0: no limit. The whole history is read. So is it for a time before the first date.
-  return days === 0 ? undefined : isoAt(now.getTime() - days * 86_400_000)
+  // 0: no limit. The whole history is read. So is it for a start before 1970.
+  const start = now.getTime() - days * 86_400_000
+  return days === 0 || start < 0 ? undefined : isoAt(start)
 }
 
 /** One page of the repositories of the connection. */
@@ -296,6 +300,7 @@ async function fetchRepo(context: SyncContext, name: string): Promise<MirrorReco
 }
 
 async function fetchUser(context: SyncContext, login: string): Promise<MirrorRecord | undefined> {
+  if (isDots(login)) return undefined
   const user = await getOrUndefined<GithubUser>(context, `/users/${encodeURIComponent(login)}`)
   return user ? userRecord(user) : undefined
 }

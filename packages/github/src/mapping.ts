@@ -368,10 +368,11 @@ interface Parent {
 function parentOf(
   comment: GithubComment,
   parent: { repo?: string; number?: number } | undefined,
-  apiUrl: string | undefined,
+  key: 'issue_url' | 'pull_request_url',
   names: { readonly repo: string; readonly number: string },
 ): Parent {
   const web = isString(comment.html_url) ? WEB_ITEM.exec(comment.html_url) : null
+  const apiUrl = comment[key]
   const known = parent?.number
   const number = isNumber(known) ? String(known) : (numberOfApiUrl(apiUrl) ?? web?.[3])
   return {
@@ -389,7 +390,7 @@ export function issueCommentRecord(
   comment: GithubComment,
   parent?: { repo?: string; number?: number; pull?: boolean },
 ): MirrorRecord {
-  const { repo, number, onPull } = parentOf(comment, parent, comment.issue_url, {
+  const { repo, number, onPull } = parentOf(comment, parent, 'issue_url', {
     repo: 'the repository of the comment',
     number: 'the issue number of the comment',
   })
@@ -412,7 +413,7 @@ export function reviewRecord(
   review: GithubReview,
   parent?: { repo?: string; number?: number },
 ): MirrorRecord {
-  const { repo, number } = parentOf(review, parent, review.pull_request_url, REVIEW_NAMES)
+  const { repo, number } = parentOf(review, parent, 'pull_request_url', REVIEW_NAMES)
   const state = isNonEmptyString(review.state) ? ` (${review.state.toLowerCase()})` : ''
   return messageRecord(review, {
     ref: commentRef('pull_request_review', repo, review.id, number),
@@ -428,7 +429,7 @@ export function reviewCommentRecord(
   comment: GithubComment,
   parent?: { repo?: string; number?: number },
 ): MirrorRecord {
-  const { repo, number } = parentOf(comment, parent, comment.pull_request_url, REVIEW_NAMES)
+  const { repo, number } = parentOf(comment, parent, 'pull_request_url', REVIEW_NAMES)
   return messageRecord(comment, {
     ref: commentRef('pull_request_review_comment', repo, comment.id),
     repo,

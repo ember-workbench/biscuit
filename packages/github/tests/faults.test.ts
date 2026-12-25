@@ -25,10 +25,11 @@ describe('a time that no date can hold', () => {
     expect(spec.credentials?.(token)).toEqual({ accessToken: 'x', tokenType: 'bearer' })
   })
 
-  it('is a backfill of the whole history', async () => {
+  // 1e6 days is a start before the year 0, and 30,000 days a start before 1970.
+  it.each([1e12, 1e6, 30_000])('is a backfill of the whole history: %d days', async days => {
     const h = await harness(connector, {
       connection: installConnection,
-      settings: { backfillDays: 1e12 },
+      settings: { backfillDays: days },
       routes: smallGithub,
       now,
     })
@@ -98,6 +99,8 @@ it.each([
   ['repo', 'octocat/..'],
   ['issue', '../user#1'],
   ['pull_request', 'octocat/.#1'],
+  ['user', '..'],
+  ['user', '.'],
 ])('sends no request for the %s %s', async (type, id) => {
   const h = await harness(connector, { connection: installConnection, routes: smallGithub, now })
   await h.biscuit.apply(h.connection, [{ op: 'refetch', ref: { connector: 'github', type, id } }])
