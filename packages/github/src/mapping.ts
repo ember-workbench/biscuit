@@ -1,4 +1,5 @@
 import { isArray, isNonEmptyString, isNumber, isPlainObject, isString } from '@sindresorhus/is'
+import { given } from './given.js'
 import type { Json, MirrorRecord, NativeType, RecordRef, WorkItem } from '@biscuit-ts/core'
 
 // The native shapes, as far as the mapping reads them. Each object is stored whole in `data`.
@@ -177,6 +178,11 @@ function need(value: string | undefined, what: string): string {
   return value
 }
 
+/** The text, or nothing for an empty one or another type. */
+function filled(value: unknown): string | undefined {
+  return isNonEmptyString(value) ? value : undefined
+}
+
 function text(...parts: readonly (string | null | undefined)[]): string {
   return parts.filter(isNonEmptyString).join('\n\n')
 }
@@ -209,16 +215,16 @@ export function repoRecord(repo: GithubRepo): MirrorRecord {
     data: json(repo),
     title: repo.full_name,
     text: text(repo.full_name, repo.description),
-    ...(repo.html_url ? { url: repo.html_url } : {}),
-    ...(updatedAt ? { updatedAt } : {}),
+    ...given('url', repo.html_url),
+    ...given('updatedAt', updatedAt),
     scope: repo.full_name,
     shared: {
       type: 'repo',
       name: repo.name,
       fullName: repo.full_name,
-      ...(isNonEmptyString(repo.description) ? { description: repo.description } : {}),
+      ...given('description', filled(repo.description)),
       ...(repo.private === undefined ? {} : { private: repo.private }),
-      ...(repo.default_branch ? { defaultBranch: repo.default_branch } : {}),
+      ...given('defaultBranch', repo.default_branch),
     },
   }
 }
@@ -234,7 +240,7 @@ function workItem(
   return {
     type: 'work-item',
     title: item.title,
-    ...(isNonEmptyString(item.body) ? { body: item.body } : {}),
+    ...given('body', filled(item.body)),
     key: `#${item.number}`,
     ...state,
     kind,
@@ -242,8 +248,8 @@ function workItem(
     ...(assignees.length > 0 ? { assignees: assignees.map(user => userRef(user.login)) } : {}),
     repo: repoRef(repo),
     ...(labels.length > 0 ? { labels } : {}),
-    ...(item.created_at ? { createdAt: item.created_at } : {}),
-    ...(item.closed_at ? { closedAt: item.closed_at } : {}),
+    ...given('createdAt', item.created_at),
+    ...given('closedAt', item.closed_at),
   }
 }
 
@@ -260,8 +266,8 @@ function itemRecord(
     data: json(item),
     title: item.title,
     text: text(item.title, item.body),
-    ...(item.html_url ? { url: item.html_url } : {}),
-    ...(item.updated_at ? { updatedAt: item.updated_at } : {}),
+    ...given('url', item.html_url),
+    ...given('updatedAt', item.updated_at),
     scope: repo,
     shared,
   }
@@ -280,14 +286,24 @@ export function isPullRequest(item: GithubIssue): boolean {
 export function issueRecord(issue: GithubIssue, repo?: string): MirrorRecord {
   const name = need(repo ?? repoOfApiUrl(issue.repository_url), 'the repository of the issue')
   const reason = issue.state_reason
-  const state: WorkItem['state'] =
-    issue.state === 'open'
-      ? 'open'
-      : reason === 'not_planned' || reason === 'duplicate'
-        ? 'cancelled'
-        : 'done'
+  const closed = reason === 'not_planned' || reason === 'duplicate' ? 'cancelled' : 'done'
+  const state = issue.state === 'open' ? 'open' : closed
   const stateLabel = isNonEmptyString(reason) ? `${issue.state} (${reason})` : issue.state
   return itemRecord('issue', issue, name, workItem(issue, name, 'issue', { state, stateLabel }))
+}
+
+function isMerged(pull: GithubPull): boolean {
+  const at = [pull.merged_at, pull.pull_request?.merged_at]
+  return pull.merged === true || at.some(isNonEmptyString)
+}
+
+function pullState(pull: GithubPull): Pick<WorkItem, 'state' | 'stateLabel'> {
+  if (pull.state === 'open') {
+    return { state: 'open', stateLabel: pull.draft === true ? 'draft' : 'open' }
+  }
+  return isMerged(pull)
+    ? { state: 'done', stateLabel: 'merged' }
+    : { state: 'cancelled', stateLabel: 'closed' }
 }
 
 /**
@@ -300,46 +316,69 @@ export function pullRecord(pull: GithubPull, repo?: string): MirrorRecord {
     repo ?? pull.base?.repo?.full_name ?? repoOfApiUrl(pull.repository_url),
     'the repository of the pull request',
   )
-  const merged =
-    pull.merged === true ||
-    isNonEmptyString(pull.merged_at) ||
-    isNonEmptyString(pull.pull_request?.merged_at)
-  const open = pull.state === 'open'
-  const state: WorkItem['state'] = open ? 'open' : merged ? 'done' : 'cancelled'
-  const stateLabel = open ? (pull.draft === true ? 'draft' : 'open') : merged ? 'merged' : 'closed'
   return itemRecord(
     'pull_request',
     pull,
     name,
-    workItem(pull, name, 'pull-request', { state, stateLabel }),
+    workItem(pull, name, 'pull-request', pullState(pull)),
   )
 }
 
-function messageRecord(
-  ref: RecordRef,
-  comment: GithubComment,
-  repo: string,
-  thread: RecordRef,
-  title: string,
-  sentAt: string | null | undefined,
-): MirrorRecord {
+/** What a comment does not say itself. */
+interface MessagePlace {
+  readonly ref: RecordRef
+  readonly repo: string
+  readonly thread: RecordRef
+  readonly title: string
+  readonly sentAt: string | null | undefined
+}
+
+function messageRecord(comment: GithubComment, place: MessagePlace): MirrorRecord {
+  const { ref, repo, thread, title, sentAt } = place
   const body = comment.body ?? ''
-  const updatedAt = comment.updated_at ?? sentAt
   return {
     ...ref,
     data: json(comment),
     title,
     text: body,
-    ...(comment.html_url ? { url: comment.html_url } : {}),
-    ...(updatedAt ? { updatedAt } : {}),
+    ...given('url', comment.html_url),
+    ...given('updatedAt', comment.updated_at ?? sentAt),
     scope: repo,
     shared: {
       type: 'message',
       body,
       ...author(comment.user),
       thread,
-      ...(sentAt ? { sentAt } : {}),
+      ...given('sentAt', sentAt),
     },
+  }
+}
+
+interface Parent {
+  readonly repo: string
+  readonly number: string
+  /** `true` when the URL of the comment is on a pull request. */
+  readonly onPull: boolean
+}
+
+/**
+ * The parent of a comment: from the caller, else from the API URL of the parent, else from the
+ * URL of the comment.
+ */
+function parentOf(
+  comment: GithubComment,
+  parent: { repo?: string; number?: number } | undefined,
+  key: 'issue_url' | 'pull_request_url',
+  names: { readonly repo: string; readonly number: string },
+): Parent {
+  const web = isString(comment.html_url) ? WEB_ITEM.exec(comment.html_url) : null
+  const apiUrl = comment[key]
+  const known = parent?.number
+  const number = isNumber(known) ? String(known) : (numberOfApiUrl(apiUrl) ?? web?.[3])
+  return {
+    repo: need(parent?.repo ?? repoOfApiUrl(apiUrl) ?? web?.[1], names.repo),
+    number: need(number, names.number),
+    onPull: web?.[2] === 'pull',
   }
 }
 
@@ -351,46 +390,22 @@ export function issueCommentRecord(
   comment: GithubComment,
   parent?: { repo?: string; number?: number; pull?: boolean },
 ): MirrorRecord {
-  const web = isString(comment.html_url) ? WEB_ITEM.exec(comment.html_url) : null
-  const repo = need(
-    parent?.repo ?? repoOfApiUrl(comment.issue_url) ?? web?.[1],
-    'the repository of the comment',
-  )
-  const number = need(
-    isNumber(parent?.number)
-      ? String(parent.number)
-      : (numberOfApiUrl(comment.issue_url) ?? web?.[3]),
-    'the issue number of the comment',
-  )
-  const pull = parent?.pull ?? web?.[2] === 'pull'
-  const thread = pull ? pullRef(repo, number) : issueRef(repo, number)
-  return messageRecord(
-    commentRef('issue_comment', repo, comment.id),
-    comment,
+  const { repo, number, onPull } = parentOf(comment, parent, 'issue_url', {
+    repo: 'the repository of the comment',
+    number: 'the issue number of the comment',
+  })
+  return messageRecord(comment, {
+    ref: commentRef('issue_comment', repo, comment.id),
     repo,
-    thread,
-    `Comment on ${repo}#${number}`,
-    comment.created_at,
-  )
+    thread: (parent?.pull ?? onPull) ? pullRef(repo, number) : issueRef(repo, number),
+    title: `Comment on ${repo}#${number}`,
+    sentAt: comment.created_at,
+  })
 }
 
-function pullOf(
-  comment: GithubComment,
-  parent: { repo?: string; number?: number } | undefined,
-): { repo: string; number: string } {
-  const web = isString(comment.html_url) ? WEB_ITEM.exec(comment.html_url) : null
-  return {
-    repo: need(
-      parent?.repo ?? repoOfApiUrl(comment.pull_request_url) ?? web?.[1],
-      'the repository of the review',
-    ),
-    number: need(
-      isNumber(parent?.number)
-        ? String(parent.number)
-        : (numberOfApiUrl(comment.pull_request_url) ?? web?.[3]),
-      'the pull request number of the review',
-    ),
-  }
+const REVIEW_NAMES = {
+  repo: 'the repository of the review',
+  number: 'the pull request number of the review',
 }
 
 /** A review of a pull request. The thread is the pull request. The body can be empty. */
@@ -398,16 +413,15 @@ export function reviewRecord(
   review: GithubReview,
   parent?: { repo?: string; number?: number },
 ): MirrorRecord {
-  const { repo, number } = pullOf(review, parent)
+  const { repo, number } = parentOf(review, parent, 'pull_request_url', REVIEW_NAMES)
   const state = isNonEmptyString(review.state) ? ` (${review.state.toLowerCase()})` : ''
-  return messageRecord(
-    commentRef('pull_request_review', repo, review.id, number),
-    review,
+  return messageRecord(review, {
+    ref: commentRef('pull_request_review', repo, review.id, number),
     repo,
-    pullRef(repo, number),
-    `Review${state} on ${repo}#${number}`,
-    review.submitted_at,
-  )
+    thread: pullRef(repo, number),
+    title: `Review${state} on ${repo}#${number}`,
+    sentAt: review.submitted_at,
+  })
 }
 
 /** A line comment on the diff of a pull request. The thread is the pull request. */
@@ -415,15 +429,14 @@ export function reviewCommentRecord(
   comment: GithubComment,
   parent?: { repo?: string; number?: number },
 ): MirrorRecord {
-  const { repo, number } = pullOf(comment, parent)
-  return messageRecord(
-    commentRef('pull_request_review_comment', repo, comment.id),
-    comment,
+  const { repo, number } = parentOf(comment, parent, 'pull_request_url', REVIEW_NAMES)
+  return messageRecord(comment, {
+    ref: commentRef('pull_request_review_comment', repo, comment.id),
     repo,
-    pullRef(repo, number),
-    `Review comment on ${repo}#${number}`,
-    comment.created_at,
-  )
+    thread: pullRef(repo, number),
+    title: `Review comment on ${repo}#${number}`,
+    sentAt: comment.created_at,
+  })
 }
 
 /** A user, a bot or an organization member. It has no scope: a login is not private. */
@@ -433,14 +446,14 @@ export function userRecord(user: GithubUser): MirrorRecord {
     data: json(user),
     title: isNonEmptyString(user.name) ? `${user.name} (${user.login})` : user.login,
     text: text(user.login, user.name),
-    ...(user.html_url ? { url: user.html_url } : {}),
-    ...(user.updated_at ? { updatedAt: user.updated_at } : {}),
+    ...given('url', user.html_url),
+    ...given('updatedAt', user.updated_at),
     shared: {
       type: 'person',
       name: isNonEmptyString(user.name) ? user.name : user.login,
       handle: user.login,
-      ...(isNonEmptyString(user.email) ? { email: user.email } : {}),
-      ...(user.avatar_url ? { avatarUrl: user.avatar_url } : {}),
+      ...given('email', filled(user.email)),
+      ...given('avatarUrl', user.avatar_url),
       ...(user.type === undefined ? {} : { bot: user.type === 'Bot' }),
     },
   }

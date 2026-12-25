@@ -4,6 +4,7 @@ import {
   BiscuitError,
   type Change,
   type MirrorRecord,
+  type RecordRef,
   type WebhookRequest,
   type WebhookSpec,
 } from '@biscuit-ts/core'
@@ -81,114 +82,154 @@ function listed(value: unknown): GithubRepo[] {
   )
 }
 
-function changesOf(event: string, payload: Dict): Change[] {
-  const action = payload['action']
-  const repo = repoName(payload)
-  const upsert = (record: MirrorRecord): Change => ({ op: 'upsert', record })
+interface Delivery {
+  readonly payload: Dict
+  readonly action: unknown
+  /** The full name of the repository, when the event has one. */
+  readonly repo: string | undefined
+}
 
-  switch (event) {
-    case 'issues': {
-      const issue = dict(payload['issue']) as GithubIssue | undefined
-      if (!issue || !repo || !isNumber(issue.number)) return []
-      if (action === 'deleted') return [{ op: 'delete', ref: issueRef(repo, issue.number) }]
-      if (action === 'transferred') {
-        // The issue left this repository. The new one is in `changes`, when GitHub sends it.
-        const changes = dict(payload['changes'])
-        const moved = dict(changes?.['new_issue']) as GithubIssue | undefined
-        const target = dict(changes?.['new_repository'])?.['full_name']
-        return [
-          { op: 'delete', ref: issueRef(repo, issue.number) },
-          ...(moved && isNonEmptyString(target) ? [upsert(issueRecord(moved, target))] : []),
-        ]
-      }
-      return [upsert(issueRecord(issue, repo))]
-    }
-    case 'issue_comment': {
-      const comment = dict(payload['comment']) as GithubComment | undefined
-      const issue = dict(payload['issue']) as GithubIssue | undefined
-      if (!comment || !repo || !isNumber(comment.id)) return []
-      if (action === 'deleted') {
-        return [{ op: 'delete', ref: commentRef('issue_comment', repo, comment.id) }]
-      }
-      const parent = isNumber(issue?.number)
-        ? { repo, number: issue.number, pull: isPlainObject(issue.pull_request) }
-        : { repo }
-      return [upsert(issueCommentRecord(comment, parent))]
-    }
-    case 'pull_request': {
-      const pull = dict(payload['pull_request']) as GithubPull | undefined
-      if (!pull || !repo || !isNumber(pull.number)) return []
-      return [upsert(pullRecord(pull, repo))]
-    }
-    case 'pull_request_review': {
-      const review = dict(payload['review']) as GithubReview | undefined
-      const number = dict(payload['pull_request'])?.['number']
-      if (!review || !repo || !isNumber(review.id)) return []
-      return [upsert(reviewRecord(review, isNumber(number) ? { repo, number } : { repo }))]
-    }
-    case 'pull_request_review_comment': {
-      const comment = dict(payload['comment']) as GithubComment | undefined
-      const number = dict(payload['pull_request'])?.['number']
-      if (!comment || !repo || !isNumber(comment.id)) return []
-      if (action === 'deleted') {
-        return [{ op: 'delete', ref: commentRef('pull_request_review_comment', repo, comment.id) }]
-      }
-      return [upsert(reviewCommentRecord(comment, isNumber(number) ? { repo, number } : { repo }))]
-    }
-    case 'repository': {
-      const repository = dict(payload['repository']) as GithubRepo | undefined
-      if (!repository || !repo) return []
-      if (action === 'deleted') return [{ op: 'delete', ref: repoRef(repo) }]
-      const changes: Change[] = []
-      if (action === 'renamed' || action === 'transferred') {
-        // The old id is the old full name. The records of its issues keep their old ids
-        // until the next sync writes them again.
-        const from = dict(payload['changes'])
-        const oldName = dict(dict(dict(from?.['repository'])?.['name']))?.['from']
-        const oldOwner = dict(dict(from?.['owner'])?.['from'])
-        const ownerLogin =
-          dict(oldOwner?.['user'])?.['login'] ?? dict(oldOwner?.['organization'])?.['login']
-        const [owner, name] = repo.split('/') as [string, string]
-        const before = `${isNonEmptyString(ownerLogin) ? ownerLogin : owner}/${
-          isNonEmptyString(oldName) ? oldName : name
-        }`
-        if (before.toLowerCase() !== repo.toLowerCase()) {
-          changes.push({ op: 'delete', ref: repoRef(before) })
-        }
-      }
-      return [...changes, upsert(repoRecord(repository))]
-    }
-    case 'installation': {
-      const repos = listed(payload['repositories'])
-      // The list has only the name of each repository. `refetch` reads the whole record.
-      if (action === 'created' || action === 'unsuspend' || action === 'new_permissions_accepted') {
-        return repos.map(item => ({ op: 'refetch', ref: repoRef(item.full_name) }))
-      }
-      if (action === 'deleted') {
-        return repos.map(item => ({ op: 'delete', ref: repoRef(item.full_name) }))
-      }
-      return []
-    }
-    case 'installation_repositories':
-      return [
-        ...listed(payload['repositories_added']).map((item): Change => ({
-          op: 'refetch',
-          ref: repoRef(item.full_name),
-        })),
-        ...listed(payload['repositories_removed']).map((item): Change => ({
-          op: 'delete',
-          ref: repoRef(item.full_name),
-        })),
-      ]
-    case 'member': {
-      const member = dict(payload['member']) as GithubUser | undefined
-      // `removed` takes away access to one repository. The person can still be in others.
-      if (!member || !isNonEmptyString(member.login) || action === 'removed') return []
-      return [upsert(userRecord(member))]
-    }
-    default:
-      return []
+const upsert = (record: MirrorRecord): Change => ({ op: 'upsert', record })
+const remove = (ref: RecordRef): Change => ({ op: 'delete', ref })
+const refetch = (ref: RecordRef): Change => ({ op: 'refetch', ref })
+
+/** The number of the pull request of an event, for the parent of a review or a comment. */
+function pullParent(payload: Dict, repo: string): { repo: string; number?: number } {
+  const number = dict(payload['pull_request'])?.['number']
+  return isNumber(number) ? { repo, number } : { repo }
+}
+
+function issueChanges({ payload, action, repo }: Delivery): Change[] {
+  const issue = dict(payload['issue']) as GithubIssue | undefined
+  if (!issue || !repo || !isNumber(issue.number)) return []
+  const ref = issueRef(repo, issue.number)
+  if (action === 'deleted') return [remove(ref)]
+  if (action !== 'transferred') return [upsert(issueRecord(issue, repo))]
+  // The issue left this repository. The new one is in `changes`, when GitHub sends it.
+  const changes = dict(payload['changes'])
+  const moved = dict(changes?.['new_issue']) as GithubIssue | undefined
+  const target = dict(changes?.['new_repository'])?.['full_name']
+  return moved && isNonEmptyString(target)
+    ? [remove(ref), upsert(issueRecord(moved, target))]
+    : [remove(ref)]
+}
+
+/** The comment of an event, when the event names it and its repository. */
+function commentOf({ payload }: Delivery, key: string): GithubComment | undefined {
+  const comment = dict(payload[key]) as GithubComment | undefined
+  return comment && isNumber(comment.id) ? comment : undefined
+}
+
+function issueCommentChanges(delivery: Delivery): Change[] {
+  const { payload, action, repo } = delivery
+  const comment = commentOf(delivery, 'comment')
+  if (!comment || !repo) return []
+  if (action === 'deleted') return [remove(commentRef('issue_comment', repo, comment.id))]
+  const issue = dict(payload['issue']) as GithubIssue | undefined
+  const parent = isNumber(issue?.number)
+    ? { repo, number: issue.number, pull: isPlainObject(issue.pull_request) }
+    : { repo }
+  return [upsert(issueCommentRecord(comment, parent))]
+}
+
+function pullChanges({ payload, repo }: Delivery): Change[] {
+  const pull = dict(payload['pull_request']) as GithubPull | undefined
+  if (!pull || !repo || !isNumber(pull.number)) return []
+  return [upsert(pullRecord(pull, repo))]
+}
+
+function reviewChanges(delivery: Delivery): Change[] {
+  const { payload, repo } = delivery
+  const review: GithubReview | undefined = commentOf(delivery, 'review')
+  return review && repo ? [upsert(reviewRecord(review, pullParent(payload, repo)))] : []
+}
+
+function reviewCommentChanges(delivery: Delivery): Change[] {
+  const { payload, action, repo } = delivery
+  const comment = commentOf(delivery, 'comment')
+  if (!comment || !repo) return []
+  if (action === 'deleted') {
+    return [remove(commentRef('pull_request_review_comment', repo, comment.id))]
   }
+  return [upsert(reviewCommentRecord(comment, pullParent(payload, repo)))]
+}
+
+/** The full name that a repository had before a rename or a transfer. */
+function oldNameOf(payload: Dict, repo: string): string {
+  const from = dict(payload['changes'])
+  const oldName = dict(dict(from?.['repository'])?.['name'])?.['from']
+  const oldOwner = dict(dict(from?.['owner'])?.['from'])
+  const login = dict(oldOwner?.['user'])?.['login'] ?? dict(oldOwner?.['organization'])?.['login']
+  const [owner, name] = repo.split('/') as [string, string]
+  return `${isNonEmptyString(login) ? login : owner}/${isNonEmptyString(oldName) ? oldName : name}`
+}
+
+function repositoryChanges({ payload, action, repo }: Delivery): Change[] {
+  const repository = dict(payload['repository']) as GithubRepo | undefined
+  if (!repository || !repo) return []
+  if (action === 'deleted') return [remove(repoRef(repo))]
+  const now = upsert(repoRecord(repository))
+  if (action !== 'renamed' && action !== 'transferred') return [now]
+  // The old id is the old full name. The records of its issues keep their old ids
+  // until the next sync writes them again.
+  const before = oldNameOf(payload, repo)
+  return before.toLowerCase() === repo.toLowerCase() ? [now] : [remove(repoRef(before)), now]
+}
+
+const INSTALLED: ReadonlySet<unknown> = new Set([
+  'created',
+  'unsuspend',
+  'new_permissions_accepted',
+])
+
+function installationChanges({ payload, action }: Delivery): Change[] {
+  const repos = listed(payload['repositories']).map(item => repoRef(item.full_name))
+  // The list has only the name of each repository. `refetch` reads the whole record.
+  if (INSTALLED.has(action)) return repos.map(refetch)
+  return action === 'deleted' ? repos.map(remove) : []
+}
+
+function installedRepoChanges({ payload }: Delivery): Change[] {
+  const refs = (key: string): RecordRef[] =>
+    listed(payload[key]).map(item => repoRef(item.full_name))
+  return [...refs('repositories_added').map(refetch), ...refs('repositories_removed').map(remove)]
+}
+
+function memberChanges({ payload, action }: Delivery): Change[] {
+  const member = dict(payload['member']) as GithubUser | undefined
+  // `removed` takes away access to one repository. The person can still be in others.
+  if (!member || !isNonEmptyString(member.login) || action === 'removed') return []
+  return [upsert(userRecord(member))]
+}
+
+type WebhookEvent = (typeof WEBHOOK_EVENTS)[number]
+
+/** A `Map`, so an event with a name like `constructor` finds nothing. */
+const HANDLERS: ReadonlyMap<string, (delivery: Delivery) => Change[]> = new Map(
+  Object.entries({
+    issues: issueChanges,
+    issue_comment: issueCommentChanges,
+    pull_request: pullChanges,
+    pull_request_review: reviewChanges,
+    pull_request_review_comment: reviewCommentChanges,
+    repository: repositoryChanges,
+    installation: installationChanges,
+    installation_repositories: installedRepoChanges,
+    member: memberChanges,
+  } satisfies Record<WebhookEvent, (delivery: Delivery) => Change[]>),
+)
+
+function changesOf(event: string, payload: Dict): Change[] {
+  const delivery = { payload, action: payload['action'], repo: repoName(payload) }
+  return HANDLERS.get(event)?.(delivery) ?? []
+}
+
+/** The login of the owner of the repository of an event, or of its organization. */
+function ownerOf(payload: Dict): string | undefined {
+  const owner = dict(dict(payload['repository'])?.['owner'])?.['login']
+  if (isNonEmptyString(owner)) return owner
+  const organization = dict(payload['organization'])?.['login']
+  return isNonEmptyString(organization) ? organization : undefined
 }
 
 /**
@@ -221,10 +262,7 @@ export const githubWebhooks: WebhookSpec = {
     if (!payload) return undefined
     const installation = dict(payload['installation'])?.['id']
     if (isNumber(installation) || isNonEmptyString(installation)) return String(installation)
-    const owner = dict(dict(payload['repository'])?.['owner'])?.['login']
-    if (isNonEmptyString(owner)) return owner
-    const organization = dict(payload['organization'])?.['login']
-    return isNonEmptyString(organization) ? organization : undefined
+    return ownerOf(payload)
   },
   async changes(request) {
     const payload = payloadOf(request)

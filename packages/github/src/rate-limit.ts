@@ -1,10 +1,24 @@
 import type { RateLimit, ResponseClass } from '@biscuit-ts/core'
+import { isoAt } from './time.js'
+
+function resetAt(ms: number | undefined): { resetAt?: string } {
+  const time = ms === undefined ? undefined : isoAt(ms)
+  return time ? { resetAt: time } : {}
+}
 
 function integer(value: string | null): number | undefined {
   if (value === null || value.trim() === '') return undefined
   const number = Number(value)
   return Number.isFinite(number) ? number : undefined
 }
+
+function count<K extends string>(key: K, value: string | null): Record<K, number> | undefined {
+  const number = integer(value)
+  return number === undefined ? undefined : ({ [key]: number } as Record<K, number>)
+}
+
+/** The two statuses that GitHub uses for a limit. */
+const isRefusal = ({ status }: { status: number }): boolean => status === 403 || status === 429
 
 /**
  * Reads the rate limit of a GitHub response.
@@ -17,23 +31,22 @@ export function githubRateLimit(
   now: Date = new Date(),
 ): RateLimit | undefined {
   const { headers } = response
-  const limit = integer(headers.get('x-ratelimit-limit'))
-  const remaining = integer(headers.get('x-ratelimit-remaining'))
+  const top = count('limit', headers.get('x-ratelimit-limit'))
+  const left = count('remaining', headers.get('x-ratelimit-remaining'))
   const reset = integer(headers.get('x-ratelimit-reset'))
-  const limited = response.status === 403 || response.status === 429
-  const retryAfter = limited ? integer(headers.get('retry-after')) : undefined
+  const retryAfter = isRefusal(response) ? integer(headers.get('retry-after')) : undefined
   if (retryAfter !== undefined) {
     return {
-      ...(limit === undefined ? {} : { limit }),
+      ...top,
       remaining: 0,
-      resetAt: new Date(now.getTime() + Math.max(0, retryAfter) * 1000).toISOString(),
+      ...resetAt(now.getTime() + Math.max(0, retryAfter) * 1000),
     }
   }
-  if (limit === undefined && remaining === undefined && reset === undefined) return undefined
+  if (!top && !left && reset === undefined) return undefined
   return {
-    ...(limit === undefined ? {} : { limit }),
-    ...(remaining === undefined ? {} : { remaining }),
-    ...(reset === undefined ? {} : { resetAt: new Date(reset * 1000).toISOString() }),
+    ...top,
+    ...left,
+    ...resetAt(reset === undefined ? undefined : reset * 1000),
   }
 }
 
@@ -52,7 +65,7 @@ export function githubClassify(response: {
   status: number
   headers: Headers
 }): ResponseClass | undefined {
-  if (response.status !== 403 && response.status !== 429) return undefined
+  if (!isRefusal(response)) return undefined
   const { headers } = response
   const retryAfter = integer(headers.get('retry-after'))
   if (retryAfter !== undefined) {
@@ -62,6 +75,6 @@ export function githubClassify(response: {
   const reset = integer(headers.get('x-ratelimit-reset'))
   return {
     kind: 'rate-limited',
-    ...(reset === undefined ? {} : { resetAt: new Date(reset * 1000).toISOString() }),
+    ...resetAt(reset === undefined ? undefined : reset * 1000),
   }
 }

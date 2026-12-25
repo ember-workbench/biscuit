@@ -27,6 +27,7 @@ import {
   type GithubReview,
   type GithubUser,
 } from './mapping.js'
+import { isoAt } from './time.js'
 
 /** The default of the setting `backfillDays`. */
 export const DEFAULT_BACKFILL_DAYS = 90
@@ -37,6 +38,14 @@ const REVIEW_PAGE_SIZE = 20
 const OVERLAP_MS = 60_000
 
 type Query = Readonly<Record<string, string | number | undefined>>
+
+/** `.` or `..`. It is no name: it changes the path of a request. */
+const isDots = (part: string): boolean => /^\.\.?$/.test(part)
+
+/** `owner/repo`, with no part `.` or `..`. */
+function isRepoName(text: string): boolean {
+  return /^[^/\s]+\/[^/\s]+$/.test(text) && !text.split('/').some(isDots)
+}
 
 /** `owner/repo` as two path parts. */
 function repoPath(repo: string): string {
@@ -97,8 +106,9 @@ function parseCursor(cursor: string | undefined, resource: string): Record<strin
 function backfillStart(context: SyncContext, now: Date): string | undefined {
   const setting = context.settings['backfillDays']
   const days = isNumber(setting) && setting >= 0 ? setting : DEFAULT_BACKFILL_DAYS
-  // 0: no limit. The whole history is read.
-  return days === 0 ? undefined : new Date(now.getTime() - days * 86_400_000).toISOString()
+  // 0: no limit. The whole history is read. So is it for a start before 1970.
+  const start = now.getTime() - days * 86_400_000
+  return days === 0 || start < 0 ? undefined : isoAt(start)
 }
 
 /** One page of the repositories of the connection. */
@@ -154,6 +164,76 @@ interface PassCursor {
   flag: boolean
 }
 
+/** The state of a pass: the stored one, or the start of a new pass. */
+function passOf(
+  context: SyncContext,
+  cursor: string | undefined,
+  resource: string,
+  now: () => Date,
+): PassCursor {
+  const raw = parseCursor(cursor, resource)
+  if (isArray(raw['names'])) return raw as unknown as PassCursor
+  const since = cursor === undefined ? backfillStart(context, now()) : raw['since']
+  return {
+    v: 1,
+    ...(isString(since) ? { since } : {}),
+    started: now().toISOString(),
+    rp: 1,
+    last: false,
+    names: [],
+    i: 0,
+    phase: 0,
+    page: 1,
+    flag: false,
+  }
+}
+
+/** Runs one page of a phase. A repository without the data gives no change. */
+async function runPhase(
+  phase: Phase,
+  context: SyncContext,
+  repo: string,
+  state: PassCursor,
+): Promise<PhaseResult> {
+  try {
+    return await phase.run(context, repo, state.page, state.since)
+  } catch (error) {
+    // The repository is gone, or the feature is off (issues can be disabled).
+    if (!absent(error)) throw error
+    // With the issues turned off (410), the repository still has pull requests.
+    const off = isBiscuitError(error) && error.status === 410
+    return { changes: [], more: false, flag: off }
+  }
+}
+
+/** Moves the state to the next page, the next phase or the next repository. */
+function advance(state: PassCursor, more: boolean, phases: readonly Phase[]): void {
+  if (more) {
+    state.page += 1
+    return
+  }
+  state.page = 1
+  state.phase += 1
+  while (state.phase < phases.length && phases[state.phase]!.when?.(state.flag) === false) {
+    state.phase += 1
+  }
+  if (state.phase < phases.length) return
+  state.phase = 0
+  state.flag = false
+  state.i += 1
+}
+
+/** Reads the next page of the repositories into the state. `false`: there is none left. */
+async function nextNames(context: SyncContext, state: PassCursor): Promise<boolean> {
+  if (state.last) return false
+  const repos = await repoPage(context, state.rp)
+  state.names = repos.map(repo => repo.full_name).filter(isNonEmptyString)
+  state.i = 0
+  state.rp += 1
+  state.last = repos.length < PAGE_SIZE
+  return state.names.length > 0
+}
+
 /**
  * A resource that reads each repository of the connection, one request for each call of
  * `pull`. The cursor holds the place: the page of the repository list, the repository, the
@@ -169,25 +249,7 @@ function perRepo(
   return {
     ...resource,
     async pull(context, cursor): Promise<SyncPage> {
-      const raw = parseCursor(cursor, resource.name)
-      let state: PassCursor
-      if (isArray(raw['names'])) {
-        state = raw as unknown as PassCursor
-      } else {
-        const since = cursor === undefined ? backfillStart(context, now()) : raw['since']
-        state = {
-          v: 1,
-          ...(isString(since) ? { since } : {}),
-          started: now().toISOString(),
-          rp: 1,
-          last: false,
-          names: [],
-          i: 0,
-          phase: 0,
-          page: 1,
-          flag: false,
-        }
-      }
+      const state = passOf(context, cursor, resource.name, now)
       const done = (changes: readonly Change[]): SyncPage => ({
         changes,
         done: true,
@@ -196,43 +258,11 @@ function perRepo(
           since: new Date(Date.parse(state.started) - OVERLAP_MS).toISOString(),
         }),
       })
-
-      if (state.i >= state.names.length) {
-        if (state.last) return done([])
-        const repos = await repoPage(context, state.rp)
-        state.names = repos.map(repo => repo.full_name).filter(isNonEmptyString)
-        state.i = 0
-        state.rp += 1
-        state.last = repos.length < PAGE_SIZE
-        if (state.names.length === 0) return done([])
-      }
-
+      if (state.i >= state.names.length && !(await nextNames(context, state))) return done([])
       const repo = state.names[state.i]!
-      const phase = phases[state.phase]!
-      let result: PhaseResult
-      try {
-        result = await phase.run(context, repo, state.page, state.since)
-      } catch (error) {
-        // The repository is gone, or the feature is off (issues can be disabled).
-        if (!absent(error)) throw error
-        result = { changes: [], more: false }
-      }
+      const result = await runPhase(phases[state.phase]!, context, repo, state)
       state.flag ||= result.flag === true
-
-      if (result.more) {
-        state.page += 1
-      } else {
-        state.page = 1
-        state.phase += 1
-        while (state.phase < phases.length && phases[state.phase]!.when?.(state.flag) === false) {
-          state.phase += 1
-        }
-        if (state.phase >= phases.length) {
-          state.phase = 0
-          state.flag = false
-          state.i += 1
-        }
-      }
+      advance(state, result.more, phases)
       if (state.i >= state.names.length && state.last) return done(result.changes)
       return { changes: result.changes, cursor: JSON.stringify(state), done: false }
     },
@@ -246,9 +276,7 @@ const atOrAfter = (time: string | undefined, since: string | undefined): boolean
 async function pullsPage(
   context: SyncContext,
   repo: string,
-  page: number,
-  since: string | undefined,
-  size: number,
+  { page, since, size }: { page: number; since: string | undefined; size: number },
 ): Promise<{ pulls: GithubPull[]; more: boolean }> {
   const items = list<GithubPull>(
     await get(context, `/repos/${repoPath(repo)}/pulls`, {
@@ -265,72 +293,88 @@ async function pullsPage(
 
 // ───────────────────────────── Fetch one record again ─────────────────────────────
 
+async function fetchRepo(context: SyncContext, name: string): Promise<MirrorRecord | undefined> {
+  if (!isRepoName(name)) return undefined
+  const repo = await getOrUndefined<GithubRepo>(context, `/repos/${repoPath(name)}`)
+  return repo ? repoRecord(repo) : undefined
+}
+
+async function fetchUser(context: SyncContext, login: string): Promise<MirrorRecord | undefined> {
+  if (isDots(login)) return undefined
+  const user = await getOrUndefined<GithubUser>(context, `/users/${encodeURIComponent(login)}`)
+  return user ? userRecord(user) : undefined
+}
+
+/** How to read a record that is in a repository again. */
+interface InRepo {
+  /** The part of the id after `#`. The groups go to `path` and `record`. */
+  readonly rest: RegExp
+  /** The path below the repository. */
+  path(...groups: string[]): string
+  record(data: never, repo: string, ...groups: string[]): MirrorRecord | undefined
+}
+
+const IN_REPO: ReadonlyMap<string, InRepo> = new Map<string, InRepo>([
+  [
+    'issue',
+    {
+      rest: /^(\d+)$/,
+      path: number => `issues/${number}`,
+      // The issues API also answers for the number of a pull request. That is no issue.
+      record: (issue: GithubIssue, repo) =>
+        isPullRequest(issue) ? undefined : issueRecord(issue, repo),
+    },
+  ],
+  [
+    'pull_request',
+    {
+      rest: /^(\d+)$/,
+      path: number => `pulls/${number}`,
+      record: (pull: GithubPull, repo) => pullRecord(pull, repo),
+    },
+  ],
+  [
+    'issue_comment',
+    {
+      rest: new RegExp(`^${ANCHORS.issue_comment}(\\d+)$`),
+      path: id => `issues/comments/${id}`,
+      record: (comment: GithubComment, repo) => issueCommentRecord(comment, { repo }),
+    },
+  ],
+  [
+    'pull_request_review_comment',
+    {
+      rest: new RegExp(`^${ANCHORS.pull_request_review_comment}(\\d+)$`),
+      path: id => `pulls/comments/${id}`,
+      record: (comment: GithubComment, repo) => reviewCommentRecord(comment, { repo }),
+    },
+  ],
+  [
+    'pull_request_review',
+    {
+      // The id has the number of the pull request: `12-pullrequestreview-80`.
+      rest: new RegExp(`^(\\d+)-${ANCHORS.pull_request_review}(\\d+)$`),
+      path: (number, id) => `pulls/${number}/reviews/${id}`,
+      record: (review: GithubReview, repo, number) =>
+        reviewRecord(review, { repo, number: Number(number) }),
+    },
+  ],
+])
+
 async function fetchRecord(
   context: SyncContext,
   ref: RecordRef,
 ): Promise<MirrorRecord | undefined> {
-  if (ref.type === 'repo') {
-    if (!/^[^/\s]+\/[^/\s]+$/.test(ref.id)) return undefined
-    const repo = await getOrUndefined<GithubRepo>(context, `/repos/${repoPath(ref.id)}`)
-    return repo ? repoRecord(repo) : undefined
-  }
-  if (ref.type === 'user') {
-    const user = await getOrUndefined<GithubUser>(context, `/users/${encodeURIComponent(ref.id)}`)
-    return user ? userRecord(user) : undefined
-  }
+  if (ref.type === 'repo') return fetchRepo(context, ref.id)
+  if (ref.type === 'user') return fetchUser(context, ref.id)
   const id = parseId(ref.id)
-  if (!id) return undefined
-  const base = `/repos/${repoPath(id.repo)}`
-  const numeric = (prefix: string): string | undefined => {
-    const rest = id.rest.startsWith(prefix) ? id.rest.slice(prefix.length) : ''
-    return /^\d+$/.test(rest) ? rest : undefined
-  }
-  switch (ref.type) {
-    case 'issue': {
-      const number = numeric('')
-      const issue = number
-        ? await getOrUndefined<GithubIssue>(context, `${base}/issues/${number}`)
-        : undefined
-      // The issues API also answers for the number of a pull request. That is no issue.
-      return issue && !isPullRequest(issue) ? issueRecord(issue, id.repo) : undefined
-    }
-    case 'pull_request': {
-      const number = numeric('')
-      const pull = number
-        ? await getOrUndefined<GithubPull>(context, `${base}/pulls/${number}`)
-        : undefined
-      return pull ? pullRecord(pull, id.repo) : undefined
-    }
-    case 'issue_comment': {
-      const comment = numeric(ANCHORS.issue_comment)
-      const data = comment
-        ? await getOrUndefined<GithubComment>(context, `${base}/issues/comments/${comment}`)
-        : undefined
-      return data ? issueCommentRecord(data, { repo: id.repo }) : undefined
-    }
-    case 'pull_request_review_comment': {
-      const comment = numeric(ANCHORS.pull_request_review_comment)
-      const data = comment
-        ? await getOrUndefined<GithubComment>(context, `${base}/pulls/comments/${comment}`)
-        : undefined
-      return data ? reviewCommentRecord(data, { repo: id.repo }) : undefined
-    }
-    case 'pull_request_review': {
-      // The id has the number of the pull request: `12-pullrequestreview-80`.
-      const match = /^(\d+)-pullrequestreview-(\d+)$/.exec(id.rest)
-      const data = match
-        ? await getOrUndefined<GithubReview>(
-            context,
-            `${base}/pulls/${match[1]}/reviews/${match[2]}`,
-          )
-        : undefined
-      return data && match
-        ? reviewRecord(data, { repo: id.repo, number: Number(match[1]) })
-        : undefined
-    }
-    default:
-      return undefined
-  }
+  if (!id || !isRepoName(id.repo)) return undefined
+  const kind = IN_REPO.get(ref.type)
+  const groups = kind?.rest.exec(id.rest)?.slice(1)
+  if (!kind || !groups) return undefined
+  const url = `/repos/${repoPath(id.repo)}/${kind.path(...groups)}`
+  const data = await getOrUndefined<never>(context, url)
+  return data ? kind.record(data, id.repo, ...groups) : undefined
 }
 
 // ───────────────────────────── The resources ─────────────────────────────
@@ -350,6 +394,187 @@ export const DEFAULT_POLL_SECONDS = {
 
 export type GithubPollSeconds = Partial<Record<keyof typeof DEFAULT_POLL_SECONDS, number>>
 
+/** A page of a list that GitHub sorts by the last change, oldest first. */
+async function changedPage<T>(
+  context: SyncContext,
+  path: string,
+  { state, since, page }: { state?: string; since: string | undefined; page: number },
+): Promise<{ items: T[]; more: boolean }> {
+  const items = list<T>(
+    await get(context, path, {
+      ...(state ? { state } : {}),
+      sort: 'updated',
+      direction: 'asc',
+      since,
+      per_page: PAGE_SIZE,
+      page,
+    }),
+  )
+  return { items, more: items.length === PAGE_SIZE }
+}
+
+/**
+ * Issues. The list also has the pull requests that changed: they only set the flag, and the
+ * next phase reads them with their own fields.
+ */
+const issuePhase: Phase = {
+  async run(context, repo, page, since) {
+    const path = `/repos/${repoPath(repo)}/issues`
+    const query = { state: 'all', since, page }
+    const { items, more } = await changedPage<GithubIssue>(context, path, query)
+    return {
+      changes: items
+        .filter(item => !isPullRequest(item))
+        .map(item => upsert(issueRecord(item, repo))),
+      more,
+      flag: items.some(isPullRequest),
+    }
+  },
+}
+
+const pullPhase: Phase = {
+  when: flag => flag,
+  async run(context, repo, page, since) {
+    const { pulls, more } = await pullsPage(context, repo, { page, since, size: PAGE_SIZE })
+    return { changes: pulls.map(pull => upsert(pullRecord(pull, repo))), more }
+  },
+}
+
+/** The comments of a repository, from one of its two lists. */
+function commentPhase(
+  list: string,
+  record: (item: GithubComment, parent: { repo: string }) => MirrorRecord,
+): Phase {
+  return {
+    async run(context, repo, page, since) {
+      const path = `/repos/${repoPath(repo)}/${list}`
+      const { items, more } = await changedPage<GithubComment>(context, path, { since, page })
+      return { changes: items.map(item => upsert(record(item, { repo }))), more }
+    },
+  }
+}
+
+/** The reviews of one pull request, 1000 at most. */
+async function reviewsOf(context: SyncContext, repo: string, number: number): Promise<Change[]> {
+  const changes: Change[] = []
+  for (let page = 1; page <= 10; page++) {
+    const query = { per_page: PAGE_SIZE, page }
+    const path = `/repos/${repoPath(repo)}/pulls/${number}/reviews`
+    const items = list<GithubReview>(await get(context, path, query))
+    for (const review of items) changes.push(upsert(reviewRecord(review, { repo, number })))
+    if (items.length < PAGE_SIZE) break
+  }
+  return changes
+}
+
+/**
+ * GitHub lists reviews for one pull request only. So: the pull requests that changed, then the
+ * reviews of each. One request after the other, as GitHub asks.
+ */
+const reviewPhase: Phase = {
+  async run(context, repo, page, since) {
+    const size = REVIEW_PAGE_SIZE
+    const { pulls, more } = await pullsPage(context, repo, { page, since, size })
+    const changes: Change[] = []
+    for (const pull of pulls) {
+      for (const change of await reviewsOf(context, repo, pull.number)) changes.push(change)
+    }
+    return { changes, more }
+  },
+}
+
+/**
+ * The whole list of the repositories, at each pass. A repository that left the list stays in
+ * the mirror until a `repository` or `installation_repositories` webhook removes it.
+ */
+async function pullRepos(context: SyncContext, cursor: string | undefined): Promise<SyncPage> {
+  const raw = parseCursor(cursor, 'repos')
+  const page = isNumber(raw['page']) ? raw['page'] : 1
+  const items = await repoPage(context, page)
+  const changes = items
+    .filter(repo => isNonEmptyString(repo.full_name))
+    .map(repo => upsert(repoRecord(repo)))
+  return items.length < PAGE_SIZE
+    ? { changes, done: true, nextPoll: JSON.stringify({ v: 1 }) }
+    : { changes, cursor: JSON.stringify({ v: 1, page: page + 1 }), done: false }
+}
+
+const usersDone = (changes: readonly Change[]): SyncPage => ({
+  changes,
+  done: true,
+  nextPoll: JSON.stringify({ v: 1 }),
+})
+
+/** The changes of a list of users. An entry with no login gives none. */
+function userChanges(users: readonly (GithubUser | null | undefined)[]): Change[] {
+  return users.flatMap(user =>
+    user && isNonEmptyString(user.login) ? [upsert(userRecord(user))] : [],
+  )
+}
+
+/** The members of an organization, one page. An organization can hide them: then there are none. */
+async function membersPage(context: SyncContext, org: string, page: number): Promise<GithubUser[]> {
+  const path = `/orgs/${encodeURIComponent(org)}/members`
+  try {
+    return list<GithubUser>(await get(context, path, { per_page: PAGE_SIZE, page }))
+  } catch (error) {
+    if (absent(error) || (isBiscuitError(error, 'UPSTREAM') && error.status === 403)) return []
+    throw error
+  }
+}
+
+interface OrgPlace {
+  readonly orgs: readonly string[]
+  readonly i: number
+  readonly page: number
+}
+
+async function pullMembers(context: SyncContext, { orgs, i, page }: OrgPlace): Promise<SyncPage> {
+  const org = orgs[i]
+  if (org === undefined) return usersDone([])
+  const members = await membersPage(context, org, page)
+  const changes = userChanges(members)
+  const next = members.length === PAGE_SIZE ? { i, page: page + 1 } : { i: i + 1, page: 1 }
+  return next.i >= orgs.length
+    ? usersDone(changes)
+    : { changes, cursor: JSON.stringify({ v: 1, orgs, ...next }), done: false }
+}
+
+/** An install on an organization: its members. An install on a user: that user. */
+async function pullInstallUsers(context: SyncContext): Promise<SyncPage> {
+  const { login, targetType } = context.connection.meta
+  if (!isNonEmptyString(login)) return usersDone([])
+  if (targetType === 'Organization') {
+    return pullMembers(context, { orgs: [login], i: 0, page: 1 })
+  }
+  const user = await getOrUndefined<GithubUser>(context, `/users/${encodeURIComponent(login)}`)
+  return usersDone(user ? [upsert(userRecord(user))] : [])
+}
+
+/** A user connection: the user, then the members of each organization of the user. */
+async function pullOwnUsers(context: SyncContext): Promise<SyncPage> {
+  const changes = userChanges([await get<GithubUser>(context, '/user')])
+  const memberships = list<{ login?: string }>(
+    await get(context, '/user/orgs', { per_page: PAGE_SIZE }),
+  )
+  const orgs = memberships.map(org => org.login).filter(isNonEmptyString)
+  return orgs.length === 0
+    ? usersDone(changes)
+    : { changes, cursor: JSON.stringify({ v: 1, orgs, i: 0, page: 1 }), done: false }
+}
+
+async function pullUsers(context: SyncContext, cursor: string | undefined): Promise<SyncPage> {
+  const raw = parseCursor(cursor, 'users')
+  if (isArray(raw['orgs'])) {
+    return pullMembers(context, {
+      orgs: raw['orgs'].filter(isNonEmptyString),
+      i: isNumber(raw['i']) ? raw['i'] : 0,
+      page: isNumber(raw['page']) ? raw['page'] : 1,
+    })
+  }
+  return context.connection.kind === 'install' ? pullInstallUsers(context) : pullOwnUsers(context)
+}
+
 /**
  * The sync resources of GitHub, in this order: `repos`, `issues`, `comments`, `reviews`,
  * `users`. Webhooks carry the live changes. The polls are the safety net.
@@ -358,212 +583,20 @@ export function githubSync(
   options: { now?: () => Date; pollSeconds?: GithubPollSeconds } = {},
 ): readonly SyncResource[] {
   const now = options.now ?? (() => new Date())
-  const poll = (name: keyof typeof DEFAULT_POLL_SECONDS): number => {
+  const base = (name: keyof typeof DEFAULT_POLL_SECONDS, types: readonly string[]) => {
     const value = options.pollSeconds?.[name]
-    return isNumber(value) && value >= 1 ? value : DEFAULT_POLL_SECONDS[name]
+    const pollSeconds = isNumber(value) && value >= 1 ? value : DEFAULT_POLL_SECONDS[name]
+    return { name, types, pollSeconds, fetch: fetchRecord }
   }
-
-  const repos: SyncResource = {
-    name: 'repos',
-    types: ['repo'],
-    pollSeconds: poll('repos'),
-    fetch: fetchRecord,
-    // The whole list, at each pass. A repository that left the list stays in the mirror
-    // until a `repository` or `installation_repositories` webhook removes it.
-    async pull(context, cursor) {
-      const raw = parseCursor(cursor, 'repos')
-      const page = isNumber(raw['page']) ? raw['page'] : 1
-      const items = await repoPage(context, page)
-      const changes = items
-        .filter(repo => isNonEmptyString(repo.full_name))
-        .map(repo => upsert(repoRecord(repo)))
-      return items.length < PAGE_SIZE
-        ? { changes, done: true, nextPoll: JSON.stringify({ v: 1 }) }
-        : { changes, cursor: JSON.stringify({ v: 1, page: page + 1 }), done: false }
-    },
-  }
-
-  const issues = perRepo(
-    {
-      name: 'issues',
-      types: ['issue', 'pull_request'],
-      pollSeconds: poll('issues'),
-      fetch: fetchRecord,
-    },
-    [
-      {
-        // Issues, oldest change first. The list also has the pull requests that changed:
-        // they only set the flag, and the next phase reads them with their own fields.
-        async run(context, repo, page, since) {
-          const items = list<GithubIssue>(
-            await get(context, `/repos/${repoPath(repo)}/issues`, {
-              state: 'all',
-              sort: 'updated',
-              direction: 'asc',
-              since,
-              per_page: PAGE_SIZE,
-              page,
-            }),
-          )
-          return {
-            changes: items
-              .filter(item => !isPullRequest(item))
-              .map(item => upsert(issueRecord(item, repo))),
-            more: items.length === PAGE_SIZE,
-            flag: items.some(isPullRequest),
-          }
-        },
-      },
-      {
-        when: flag => flag,
-        async run(context, repo, page, since) {
-          const { pulls, more } = await pullsPage(context, repo, page, since, PAGE_SIZE)
-          return { changes: pulls.map(pull => upsert(pullRecord(pull, repo))), more }
-        },
-      },
-    ],
-    now,
-  )
-
-  const sinceList =
-    <T>(path: string, record: (item: T, repo: string) => MirrorRecord): Phase['run'] =>
-    async (context, repo, page, since) => {
-      const items = list<T>(
-        await get(context, `/repos/${repoPath(repo)}/${path}`, {
-          sort: 'updated',
-          direction: 'asc',
-          since,
-          per_page: PAGE_SIZE,
-          page,
-        }),
-      )
-      return {
-        changes: items.map(item => upsert(record(item, repo))),
-        more: items.length === PAGE_SIZE,
-      }
-    }
-
-  const comments = perRepo(
-    {
-      name: 'comments',
-      types: ['issue_comment', 'pull_request_review_comment'],
-      pollSeconds: poll('comments'),
-      fetch: fetchRecord,
-    },
-    [
-      {
-        run: sinceList<GithubComment>('issues/comments', (item, repo) =>
-          issueCommentRecord(item, { repo }),
-        ),
-      },
-      {
-        run: sinceList<GithubComment>('pulls/comments', (item, repo) =>
-          reviewCommentRecord(item, { repo }),
-        ),
-      },
-    ],
-    now,
-  )
-
-  const reviews = perRepo(
-    {
-      name: 'reviews',
-      types: ['pull_request_review'],
-      pollSeconds: poll('reviews'),
-      fetch: fetchRecord,
-    },
-    [
-      {
-        // GitHub lists reviews for one pull request only. So: the pull requests that changed,
-        // then the reviews of each. One request after the other, as GitHub asks.
-        async run(context, repo, page, since) {
-          const { pulls, more } = await pullsPage(context, repo, page, since, REVIEW_PAGE_SIZE)
-          const changes: Change[] = []
-          for (const pull of pulls) {
-            for (let reviewPage = 1; reviewPage <= 10; reviewPage++) {
-              const items = list<GithubReview>(
-                await get(context, `/repos/${repoPath(repo)}/pulls/${pull.number}/reviews`, {
-                  per_page: PAGE_SIZE,
-                  page: reviewPage,
-                }),
-              )
-              for (const review of items) {
-                changes.push(upsert(reviewRecord(review, { repo, number: pull.number })))
-              }
-              if (items.length < PAGE_SIZE) break
-            }
-          }
-          return { changes, more }
-        },
-      },
-    ],
-    now,
-  )
-
-  const users: SyncResource = {
-    name: 'users',
-    types: ['user'],
-    pollSeconds: poll('users'),
-    fetch: fetchRecord,
-    // An install on an organization: its members. An install on a user: that user.
-    // A user connection: the user, then the members of each organization of the user.
-    async pull(context, cursor) {
-      const raw = parseCursor(cursor, 'users')
-      const restart = JSON.stringify({ v: 1 })
-      const changes: Change[] = []
-      let orgs: string[]
-      let index = 0
-      let page = 1
-      if (isArray(raw['orgs'])) {
-        orgs = raw['orgs'].filter(isNonEmptyString)
-        index = isNumber(raw['i']) ? raw['i'] : 0
-        page = isNumber(raw['page']) ? raw['page'] : 1
-      } else if (context.connection.kind === 'install') {
-        const login = context.connection.meta['login']
-        if (!isNonEmptyString(login)) return { changes, done: true, nextPoll: restart }
-        if (context.connection.meta['targetType'] !== 'Organization') {
-          const user = await getOrUndefined<GithubUser>(
-            context,
-            `/users/${encodeURIComponent(login)}`,
-          )
-          return { changes: user ? [upsert(userRecord(user))] : [], done: true, nextPoll: restart }
-        }
-        orgs = [login]
-      } else {
-        const me = await get<GithubUser>(context, '/user')
-        if (isNonEmptyString(me?.login)) changes.push(upsert(userRecord(me)))
-        const memberships = list<{ login?: string }>(
-          await get(context, '/user/orgs', { per_page: PAGE_SIZE }),
-        )
-        orgs = memberships.map(org => org.login).filter(isNonEmptyString)
-        return orgs.length === 0
-          ? { changes, done: true, nextPoll: restart }
-          : { changes, cursor: JSON.stringify({ v: 1, orgs, i: 0, page: 1 }), done: false }
-      }
-      const org = orgs[index]
-      if (org === undefined) return { changes, done: true, nextPoll: restart }
-      let members: GithubUser[] = []
-      try {
-        members = list<GithubUser>(
-          await get(context, `/orgs/${encodeURIComponent(org)}/members`, {
-            per_page: PAGE_SIZE,
-            page,
-          }),
-        )
-      } catch (error) {
-        if (!absent(error) && !(isBiscuitError(error, 'UPSTREAM') && error.status === 403))
-          throw error
-      }
-      for (const member of members) {
-        if (isNonEmptyString(member?.login)) changes.push(upsert(userRecord(member)))
-      }
-      const next =
-        members.length === PAGE_SIZE ? { i: index, page: page + 1 } : { i: index + 1, page: 1 }
-      return next.i >= orgs.length
-        ? { changes, done: true, nextPoll: restart }
-        : { changes, cursor: JSON.stringify({ v: 1, orgs, ...next }), done: false }
-    },
-  }
-
-  return [repos, issues, comments, reviews, users]
+  const comments = [
+    commentPhase('issues/comments', issueCommentRecord),
+    commentPhase('pulls/comments', reviewCommentRecord),
+  ]
+  return [
+    { ...base('repos', ['repo']), pull: pullRepos },
+    perRepo(base('issues', ['issue', 'pull_request']), [issuePhase, pullPhase], now),
+    perRepo(base('comments', ['issue_comment', 'pull_request_review_comment']), comments, now),
+    perRepo(base('reviews', ['pull_request_review']), [reviewPhase], now),
+    { ...base('users', ['user']), pull: pullUsers },
+  ]
 }

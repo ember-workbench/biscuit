@@ -341,7 +341,8 @@ const record = issueRecord(issueFromTheApi) // title, text, url, updatedAt, scop
 - **Pull requests.** The issue list also has the pull requests that changed. The resource
   reads `/pulls` for a repository only when that list shows one. `/pulls` has no `since`: the
   resource reads it newest first and stops at the first one that is older.
-- **A repository with no issues.** A 404, a 410 or a 451 skips that repository.
+- **A repository with no issues.** A 404 or a 451 skips that repository. A 410 says that the
+  issues are off: the resource then reads only the pull requests.
 - `fetch` reads one record again for a `refetch` change, from its id alone.
 
 **Webhooks are the primary path.** They carry each live change at once. Register the webhook

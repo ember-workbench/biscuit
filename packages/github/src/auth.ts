@@ -13,6 +13,7 @@ import {
   type TokenSpec,
 } from '@biscuit-ts/core'
 import { githubHosts, hostsFor, type GithubHosts } from './hosts.js'
+import { isoAt } from './time.js'
 
 export interface GithubAuthOptions {
   /** The address of a GitHub Enterprise Server. Default: github.com. */
@@ -34,27 +35,39 @@ export const AUTH_INDEX = { oauth: 0, install: 1, token: 2 } as const
 type Dict = Readonly<Record<string, unknown>>
 
 const USER_AGENT = 'biscuit-github'
+const INSTALLATION_ID = /^\d{1,20}$/
+
+interface CallOptions {
+  readonly method?: string
+  readonly token?: string
+  readonly json?: unknown
+}
+
+function requestOf({ method = 'GET', token, json }: CallOptions): RequestInit {
+  return {
+    method,
+    headers: {
+      accept: 'application/vnd.github+json',
+      'user-agent': USER_AGENT,
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(json === undefined ? {} : { 'content-type': 'application/json' }),
+    },
+    ...(json === undefined ? {} : { body: JSON.stringify(json) }),
+  }
+}
 
 /** Calls GitHub outside a connection. The error never holds the token or the response body. */
 async function call(
   context: AuthContext,
   url: string,
-  options: { method?: string; token?: string; json?: unknown } = {},
+  options: CallOptions = {},
 ): Promise<{ data: Dict; headers: Headers }> {
   let response: Response
   try {
-    response = await context.fetch(url, {
-      method: options.method ?? 'GET',
-      headers: {
-        accept: 'application/vnd.github+json',
-        'user-agent': USER_AGENT,
-        ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
-        ...(options.json === undefined ? {} : { 'content-type': 'application/json' }),
-      },
-      ...(options.json === undefined ? {} : { body: JSON.stringify(options.json) }),
-    })
-  } catch (cause) {
-    throw new BiscuitError('UPSTREAM', 'GitHub did not answer.', { cause })
+    response = await context.fetch(url, requestOf(options))
+  } catch {
+    // No `cause`: `fetch` puts a header value that it refuses, so the token, in its message.
+    throw new BiscuitError('UPSTREAM', 'GitHub did not answer.')
   }
   const path = new URL(url).pathname
   if (!response.ok) {
@@ -99,38 +112,57 @@ async function identifyUser(
 
 // ───────────────────────────── (a) The grant of a person ─────────────────────────────
 
+function filled(value: unknown): string | undefined {
+  return isNonEmptyString(value) ? value : undefined
+}
+
+/** The texts of a token response. A response that is an error throws. */
+function parts(token: Dict): {
+  accessToken: string
+  refreshToken: string | undefined
+  tokenType: string | undefined
+} {
+  const error = filled(token['error'])
+  const accessToken = filled(token['access_token'])
+  if (error !== undefined || accessToken === undefined) {
+    // 400: the runtime then asks the person to connect again.
+    const code = error ?? 'no_access_token'
+    throw new BiscuitError('UPSTREAM', `GitHub refused the token request: ${code}.`, {
+      status: 400,
+    })
+  }
+  return {
+    accessToken,
+    refreshToken: filled(token['refresh_token']),
+    tokenType: filled(token['token_type']),
+  }
+}
+
 /**
  * Reads a token response of GitHub. GitHub answers 200 with `error` for a bad code or a bad
  * refresh token, so the status is not enough.
  */
 function userCredentials(token: Dict, now: Date, previous?: Credentials): Credentials {
-  if (isNonEmptyString(token['error']) || !isNonEmptyString(token['access_token'])) {
-    // 400: the runtime then asks the person to connect again.
-    const code = isNonEmptyString(token['error']) ? token['error'] : 'no_access_token'
-    throw new BiscuitError('UPSTREAM', `GitHub refused the token request: ${code}.`, {
-      status: 400,
-    })
-  }
-  const seconds = Number(token['expires_in'])
-  const refreshSeconds = Number(token['refresh_token_expires_in'])
-  const refreshToken = isNonEmptyString(token['refresh_token'])
-    ? token['refresh_token']
-    : previous?.refreshToken
+  const { accessToken, tokenType = 'bearer', refreshToken = previous?.refreshToken } = parts(token)
+  const expiresAt = endOf(token['expires_in'], now)
+  const refreshTokenExpiresAt = endOf(token['refresh_token_expires_in'], now)
   const extra = {
     ...previous?.extra,
-    ...(Number.isFinite(refreshSeconds) && refreshSeconds > 0
-      ? { refreshTokenExpiresAt: new Date(now.getTime() + refreshSeconds * 1000).toISOString() }
-      : {}),
+    ...(refreshTokenExpiresAt ? { refreshTokenExpiresAt } : {}),
   }
   return {
-    accessToken: token['access_token'],
+    accessToken,
     ...(refreshToken ? { refreshToken } : {}),
-    ...(Number.isFinite(seconds) && seconds > 0
-      ? { expiresAt: new Date(now.getTime() + seconds * 1000).toISOString() }
-      : {}),
-    tokenType: isNonEmptyString(token['token_type']) ? token['token_type'] : 'bearer',
+    ...(expiresAt ? { expiresAt } : {}),
+    tokenType,
     ...(Object.keys(extra).length > 0 ? { extra } : {}),
   }
+}
+
+/** The end of a life in seconds. `undefined`: GitHub gave no life, or no date can hold it. */
+function endOf(seconds: unknown, now: Date): string | undefined {
+  const life = Number(seconds)
+  return life > 0 ? isoAt(now.getTime() + life * 1000) : undefined
 }
 
 function oauthSpec(options: GithubAuthOptions): OAuth2Spec {
@@ -245,16 +277,82 @@ async function verifyInstaller(
   if (!isNonEmptyString(token)) {
     throw new BiscuitError('REFUSED', 'GitHub did not accept the code of the install callback.')
   }
+  if (!(await reaches(context, hosts, token, installationId))) {
+    throw new BiscuitError('REFUSED', 'This person cannot reach that GitHub App installation.')
+  }
+}
+
+/** `true` when an installation is in the list that a person can reach. */
+async function reaches(
+  context: AuthContext,
+  hosts: GithubHosts,
+  token: string,
+  installationId: string,
+): Promise<boolean> {
   for (let page = 1; page <= 20; page++) {
     const list = await call(context, `${hosts.api}/user/installations?per_page=100&page=${page}`, {
       token,
     })
     const installations = list.data['installations']
     const items: unknown[] = isArray(installations) ? installations : []
-    if (items.some(item => isPlainObject(item) && String(item['id']) === installationId)) return
+    if (items.some(item => isPlainObject(item) && String(item['id']) === installationId)) {
+      return true
+    }
     if (items.length < 100) break
   }
-  throw new BiscuitError('REFUSED', 'This person cannot reach that GitHub App installation.')
+  return false
+}
+
+type Params = Readonly<Record<string, string>>
+
+/** The installation of a callback. */
+function installationIdOf(params: Params): string {
+  const id = params['installation_id']
+  if (isNonEmptyString(id) && INSTALLATION_ID.test(id)) return id
+  throw new BiscuitError(
+    'INVALID_INPUT',
+    params['setup_action'] === 'request'
+      ? 'The install waits for an owner of the organization to approve it.'
+      : 'The install callback has no installation_id.',
+  )
+}
+
+/** Checks the person of a callback, when the host app does not turn the check off. */
+async function checkInstaller(
+  context: AuthContext,
+  hosts: GithubHosts,
+  params: Params,
+  installationId: string,
+): Promise<void> {
+  if (isNonEmptyString(params['code'])) {
+    await verifyInstaller(context, hosts, params['code'], installationId)
+  } else if (context.settings['allowUnverifiedInstall'] !== true) {
+    throw new BiscuitError(
+      'REFUSED',
+      'The install callback has no code. Turn on "Request user authorization (OAuth) ' +
+        'during installation" in the GitHub App settings.',
+    )
+  }
+}
+
+/** The identity of an install, from the answer of `GET /app/installations/{id}`. */
+function installIdentity(hosts: GithubHosts, installationId: string, data: Dict): Identity {
+  const account = isPlainObject(data['account']) ? data['account'] : {}
+  const login = filled(account['login'])
+  const permissions = isPlainObject(data['permissions']) ? data['permissions'] : {}
+  const { target_type: targetType, repository_selection: repositorySelection } = data
+  return {
+    account: installationId,
+    ...(login ? { accountLabel: login } : {}),
+    scopes: Object.entries(permissions).map(([name, level]) => `${name}:${String(level)}`),
+    meta: {
+      ...baseMeta(hosts),
+      installationId: Number(installationId),
+      ...(login ? { login } : {}),
+      ...(isString(targetType) ? { targetType } : {}),
+      ...(isString(repositorySelection) ? { repositorySelection } : {}),
+    },
+  }
 }
 
 function installSpec(options: GithubAuthOptions): CustomAuthSpec {
@@ -274,55 +372,20 @@ function installSpec(options: GithubAuthOptions): CustomAuthSpec {
       return `${web}/apps/${encodeURIComponent(slug)}/installations/new?${query.toString()}`
     },
     async complete(context, params) {
-      const installationId = params['installation_id']
-      if (!isNonEmptyString(installationId) || !/^\d{1,20}$/.test(installationId)) {
-        throw new BiscuitError(
-          'INVALID_INPUT',
-          params['setup_action'] === 'request'
-            ? 'The install waits for an owner of the organization to approve it.'
-            : 'The install callback has no installation_id.',
-        )
-      }
+      const installationId = installationIdOf(params)
       const hosts = hostsFor(options.baseUrl, context.settings)
-      if (isNonEmptyString(params['code'])) {
-        await verifyInstaller(context, hosts, params['code'], installationId)
-      } else if (context.settings['allowUnverifiedInstall'] !== true) {
-        throw new BiscuitError(
-          'REFUSED',
-          'The install callback has no code. Turn on "Request user authorization (OAuth) ' +
-            'during installation" in the GitHub App settings.',
-        )
-      }
+      await checkInstaller(context, hosts, params, installationId)
       const jwt = await jwtFor(context, now())
       const { data } = await call(context, `${hosts.api}/app/installations/${installationId}`, {
         token: jwt,
       })
-      const account = isPlainObject(data['account']) ? data['account'] : {}
-      const login = isNonEmptyString(account['login']) ? account['login'] : undefined
-      const permissions = isPlainObject(data['permissions']) ? data['permissions'] : {}
       const credentials = await installationToken(context, hosts, jwt, installationId)
-      return {
-        credentials,
-        identity: {
-          account: installationId,
-          ...(login ? { accountLabel: login } : {}),
-          scopes: Object.entries(permissions).map(([name, level]) => `${name}:${String(level)}`),
-          meta: {
-            ...baseMeta(hosts),
-            installationId: Number(installationId),
-            ...(login ? { login } : {}),
-            ...(isString(data['target_type']) ? { targetType: data['target_type'] } : {}),
-            ...(isString(data['repository_selection'])
-              ? { repositorySelection: data['repository_selection'] }
-              : {}),
-          },
-        },
-      }
+      return { credentials, identity: installIdentity(hosts, installationId, data) }
     },
     // The runtime calls this less than one minute before `expiresAt`.
     async refresh(context, connection: Connection) {
       const hosts = hostsFor(options.baseUrl, context.settings, connection)
-      if (!/^\d{1,20}$/.test(connection.account)) {
+      if (!INSTALLATION_ID.test(connection.account)) {
         throw new BiscuitError('NEEDS_REAUTH', 'The connection has no installation id.')
       }
       // A 404 here means that the app was removed. The runtime then asks to connect again.
