@@ -102,24 +102,30 @@ describe('a refresh with a network fault', () => {
     expect((await store.getConnection('t1', made.id))?.status).toBe('live')
   })
 
-  it('does not end the grant when the fetch of a refresh function fails', async () => {
+  it.each<[string, FakeHandler]>([
+    [
+      'the fetch of a refresh function fails',
+      () => {
+        throw new TypeError('fetch failed')
+      },
+    ],
+    ['the body of an answer to a refresh function breaks', () => broken()],
+  ])('does not end the grant when %s', async (_name, handler) => {
     const base = acme()
     const auth = base.auth.map(spec =>
       spec.type === 'custom'
         ? {
             ...spec,
             async refresh(context: { fetch: typeof fetch }) {
-              await context.fetch('https://acme.test/down')
-              return { accessToken: 'never' }
+              const response = await context.fetch('https://acme.test/down')
+              return (await response.json()) as { accessToken: string }
             },
           }
         : spec,
     )
     const { biscuit, store } = setup({
       connectors: [{ ...base, auth } as typeof base],
-      handler: () => {
-        throw new TypeError('fetch failed')
-      },
+      handler,
     })
     const made = await connect(store, { meta: { authIndex: 2 } }, expired)
     const error = await errorOf(biscuit.connections.credentials(made))
@@ -128,6 +134,34 @@ describe('a refresh with a network fault', () => {
       'The refresh of connector "acme" gave no response.',
     ])
     expect((await store.getConnection('t1', made.id))?.status).toBe('live')
+  })
+})
+
+describe('a refresh function with a whole answer', () => {
+  it('still reads the body, the status and the headers', async () => {
+    const base = acme()
+    const seen: unknown[] = []
+    const auth = base.auth.map(spec =>
+      spec.type === 'custom'
+        ? {
+            ...spec,
+            async refresh(context: { fetch: typeof fetch }) {
+              const response = await context.fetch('https://acme.test/token')
+              seen.push(response.status, response.headers.get('x-kind'))
+              return (await response.json()) as { accessToken: string }
+            },
+          }
+        : spec,
+    )
+    const { biscuit, store } = setup({
+      connectors: [{ ...base, auth } as typeof base],
+      handler: () =>
+        json({ accessToken: 'new-token-1' }, { status: 201, headers: { 'x-kind': 'a' } }),
+    })
+    const old = { accessToken: 'old-token-1', expiresAt: '2020-01-01' }
+    const made = await connect(store, { meta: { authIndex: 2 } }, old)
+    expect(await biscuit.connections.credentials(made)).toEqual({ accessToken: 'new-token-1' })
+    expect(seen).toEqual([201, 'a'])
   })
 })
 

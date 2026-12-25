@@ -111,7 +111,10 @@ export function grantsOf(runtime: Runtime): Grants {
       ...runtime.authContext(connector),
       fetch: async (input, init) => {
         try {
-          return await doFetch(input, init)
+          const response = await doFetch(input, init)
+          // Reads a copy of the body to its end: a refresh function can miss a body that breaks.
+          await response.clone().arrayBuffer()
+          return response
         } catch {
           throw new BiscuitError(
             'UPSTREAM',
