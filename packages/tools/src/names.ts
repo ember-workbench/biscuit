@@ -32,9 +32,7 @@ function withHash(name: string, length: number): string {
  */
 export function toolName(actionName: string): string {
   const plain = sanitize(actionName)
-  return plain.length > 0 && plain.length <= MAX_TOOL_NAME_LENGTH
-    ? plain
-    : withHash(actionName, HASH_LENGTHS[0])
+  return fits(plain) ? plain : withHash(actionName, HASH_LENGTHS[0])
 }
 
 export interface ToolNames {
@@ -44,6 +42,34 @@ export interface ToolNames {
   actionName(toolName: string): string | undefined
   /** Each pair, in the order of the input. */
   readonly entries: readonly (readonly [actionName: string, toolName: string])[]
+}
+
+/** `true` for a text that is not empty and has 64 characters or fewer. */
+const fits = (name: string): boolean => name.length > 0 && name.length <= MAX_TOOL_NAME_LENGTH
+
+/**
+ * Gives each name its candidate, when no other name has the same one and it is free. Returns
+ * the names that got none, in groups of one candidate.
+ */
+function assignFree(
+  names: readonly string[],
+  candidateOf: (name: string) => string,
+  assigned: Map<string, string>,
+  reserved: ReadonlySet<string>,
+): string[] {
+  const taken = new Set([...assigned.values(), ...reserved])
+  const groups = new Map<string, string[]>()
+  for (const name of names) {
+    const candidate = candidateOf(name)
+    groups.set(candidate, [...(groups.get(candidate) ?? []), name])
+  }
+  const pending: string[] = []
+  for (const [candidate, members] of groups) {
+    const isFree = fits(candidate) && !taken.has(candidate)
+    if (members.length === 1 && isFree) assigned.set(members[0]!, candidate)
+    else pending.push(...members)
+  }
+  return pending
 }
 
 /**
@@ -60,34 +86,11 @@ export function createToolNames(
   const names = [...new Set(actionNames)]
   const reserved = new Set(options.reserved ?? [])
   const assigned = new Map<string, string>()
-
-  const groups = new Map<string, string[]>()
-  for (const name of names) {
-    const plain = sanitize(name)
-    groups.set(plain, [...(groups.get(plain) ?? []), name])
-  }
-  let pending: string[] = []
-  for (const [plain, members] of groups) {
-    const fits = plain.length > 0 && plain.length <= MAX_TOOL_NAME_LENGTH
-    if (members.length === 1 && fits && !reserved.has(plain)) assigned.set(members[0]!, plain)
-    else pending.push(...members)
-  }
-
+  let pending = assignFree(names, sanitize, assigned, reserved)
   // A hashed name can clash with a plain name or with another hashed name. That is very
   // rare: the names that clash try again with a longer hash.
   for (const length of HASH_LENGTHS) {
-    if (pending.length === 0) break
-    const taken = new Set([...assigned.values(), ...reserved])
-    const candidates = new Map<string, string[]>()
-    for (const name of pending) {
-      const candidate = withHash(name, length)
-      candidates.set(candidate, [...(candidates.get(candidate) ?? []), name])
-    }
-    pending = []
-    for (const [candidate, members] of candidates) {
-      if (members.length === 1 && !taken.has(candidate)) assigned.set(members[0]!, candidate)
-      else pending.push(...members)
-    }
+    pending = assignFree(pending, name => withHash(name, length), assigned, reserved)
   }
   if (pending.length > 0) {
     throw new BiscuitError('CONFIG', `No unique tool name for: ${pending.slice(0, 5).join(', ')}`)

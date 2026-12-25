@@ -1,10 +1,4 @@
-import {
-  isBiscuitError,
-  untrusted,
-  type Approval,
-  type BiscuitErrorCode,
-  type RateLimit,
-} from '@biscuit-ts/core'
+import { isBiscuitError, untrusted, type Approval, type BiscuitErrorCode } from '@biscuit-ts/core'
 import is from '@sindresorhus/is'
 import { clip } from './schema.js'
 
@@ -49,18 +43,20 @@ export function byteLength(text: string): number {
  * (`token`, `access_token`, `client_secret`, `password`, …).
  */
 export function sanitizeOutput(value: unknown, redact = true): unknown {
-  const seen = new WeakSet<object>()
+  // The objects around the current one. One object can be in two places with no circle.
+  const parents = new Set<object>()
   const walk = (item: unknown): unknown => {
-    if (item === undefined || is.function(item) || is.symbol(item)) return null
-    if (is.bigint(item)) return item.toString()
-    if (!is.object(item)) return item
-    if (item instanceof ArrayBuffer || ArrayBuffer.isView(item)) {
-      return `[binary data, ${item.byteLength} bytes]`
-    }
-    if (item instanceof Date) return item.toISOString()
-    if (seen.has(item)) return '[circular]'
-    seen.add(item)
-    if (is.array(item)) return item.map(walk)
+    if (!is.object(item) || is.function(item)) return plainValue(item)
+    if (isBinary(item)) return `[binary data, ${item.byteLength} bytes]`
+    // `toJSON` gives null for a date that is not valid. `toISOString` throws.
+    if (item instanceof Date) return item.toJSON()
+    if (parents.has(item)) return '[circular]'
+    parents.add(item)
+    const out = is.array(item) ? item.map(walk) : walkFields(item)
+    parents.delete(item)
+    return out
+  }
+  const walkFields = (item: object): Record<string, unknown> => {
     const out: Record<string, unknown> = {}
     for (const [key, entry] of Object.entries(item)) {
       if (entry === undefined) continue
@@ -70,6 +66,15 @@ export function sanitizeOutput(value: unknown, redact = true): unknown {
   }
   return walk(value)
 }
+
+/** The JSON form of a value that is not an object. */
+function plainValue(item: unknown): unknown {
+  if (is.bigint(item)) return item.toString()
+  return item === undefined || is.function(item) || is.symbol(item) ? null : item
+}
+
+const isBinary = (item: object): item is ArrayBuffer | ArrayBufferView =>
+  item instanceof ArrayBuffer || ArrayBuffer.isView(item)
 
 export interface ResultOptions {
   readonly maxResultBytes: number
@@ -94,13 +99,21 @@ function finish(
 }
 
 function cutToBytes(text: string, bytes: number): string {
-  let cut = text.slice(0, Math.max(0, bytes))
-  while (byteLength(cut) > bytes) cut = cut.slice(0, Math.floor(cut.length * 0.9))
+  // The marker alone can be longer than the limit: then no byte is left, and not less than none.
+  const most = Math.max(0, bytes)
+  let cut = text.slice(0, most)
+  while (byteLength(cut) > most) cut = cut.slice(0, Math.floor(cut.length * 0.9))
   return cut
 }
 
 const DEFAULT_HINT =
   'Ask for less: a smaller page size, a filter, or one record in place of a list.'
+
+/** `true` for a text within the limit. `0` turns the limit off. */
+const isShort = (text: string, max: number): boolean => !(max > 0) || byteLength(text) <= max
+
+/** Makes the object of a result from its data. `more` goes before the data. */
+type Build = (value: unknown, more?: Record<string, unknown>) => Record<string, unknown>
 
 /**
  * A result that holds content of a service. The content goes through `untrusted()`.
@@ -114,57 +127,67 @@ export function contentResult(
   extra: { fields?: Record<string, unknown>; list?: string } = {},
 ): ToolResult {
   const clean = sanitizeOutput(data, options.redact)
-  const build = (value: unknown, more: Record<string, unknown> = {}): Record<string, unknown> => ({
+  const build: Build = (value, more = {}) => ({
     status: 'done',
     ...extra.fields,
     ...more,
     ...untrusted(value),
   })
   const full = build(clean)
-  const text = JSON.stringify(full)
-  const max = options.maxResultBytes
-  if (!(max > 0) || byteLength(text) <= max) return finish('done', full)
+  if (isShort(JSON.stringify(full), options.maxResultBytes)) return finish('done', full)
+  const cut = cutList(clean, extra.list, options, build) ?? cutText(clean, options, build)
+  return finish('done', cut, { truncated: true })
+}
 
-  const hint = options.hint ?? DEFAULT_HINT
-  const items = extra.list === undefined ? undefined : listAt(clean, extra.list)
-  if (items !== undefined && extra.list !== undefined) {
-    // Drop items from the end until the result fits.
-    let low = 0
-    let high = items.length
-    let best: Record<string, unknown> | undefined
-    while (low < high) {
-      const count = Math.ceil((low + high) / 2)
-      const candidate = build(withList(clean, extra.list, items.slice(0, count)), {
-        truncated: true,
-        truncation: `${TRUNCATED_MARKER} The output was too long. It shows the first ${count} of ${items.length} items. ${hint}`,
-      })
-      if (byteLength(JSON.stringify(candidate)) <= max) {
-        best = candidate
-        low = count
-      } else high = count - 1
-    }
-    if (best !== undefined && low > 0) {
-      // A cursor would skip the items that were dropped.
-      if (is.plainObject(best['data'])) delete (best['data'] as Record<string, unknown>)['cursor']
-      return finish('done', best, { truncated: true })
-    }
+/** The result with the first items of the list, as many as fit. `undefined` when none does. */
+function cutList(
+  clean: unknown,
+  list: string | undefined,
+  { maxResultBytes, hint = DEFAULT_HINT }: ResultOptions,
+  build: Build,
+): Record<string, unknown> | undefined {
+  const items = list === undefined ? undefined : listAt(clean, list)
+  if (items === undefined || list === undefined) return undefined
+  const first = (count: number): Record<string, unknown> =>
+    build(withList(clean, list, items.slice(0, count)), {
+      truncated: true,
+      truncation: `${TRUNCATED_MARKER} The output was too long. It shows the first ${count} of ${items.length} items. ${hint}`,
+    })
+  let low = 0
+  let high = items.length
+  while (low < high) {
+    const count = Math.ceil((low + high) / 2)
+    if (isShort(JSON.stringify(first(count)), maxResultBytes)) low = count
+    else high = count - 1
   }
+  if (low === 0) return undefined
+  const best = first(low)
+  // A cursor would skip the items that were dropped.
+  if (is.plainObject(best['data'])) delete (best['data'] as Record<string, unknown>)['cursor']
+  return best
+}
 
-  const dataText = JSON.stringify(clean) ?? 'null'
+/** The result with the start of the JSON text, as much as fits. */
+function cutText(
+  clean: unknown,
+  { maxResultBytes: max, hint = DEFAULT_HINT }: ResultOptions,
+  build: Build,
+): Record<string, unknown> {
+  const text = JSON.stringify(clean)
   const shell = build('', {
     truncated: true,
-    truncation: `${TRUNCATED_MARKER} The output was ${byteLength(dataText)} bytes. The limit is ${max} bytes. "data" holds the start of the JSON text, and it is not complete. ${hint}`,
+    truncation: `${TRUNCATED_MARKER} The output was ${byteLength(text)} bytes. The limit is ${max} bytes. "data" holds the start of the JSON text, and it is not complete. ${hint}`,
   })
   // Each character can take up to 6 bytes as a JSON escape, so measure and shrink.
   let budget = max - byteLength(JSON.stringify(shell))
-  let partial = cutToBytes(dataText, budget)
+  let partial = cutToBytes(text, budget)
   let cut = build(partial, shell)
-  while (partial.length > 0 && byteLength(JSON.stringify(cut)) > max) {
+  while (partial.length > 0 && !isShort(JSON.stringify(cut), max)) {
     budget = Math.floor(budget * 0.8)
-    partial = cutToBytes(dataText, budget)
+    partial = cutToBytes(text, budget)
     cut = build(partial, shell)
   }
-  return finish('done', cut, { truncated: true })
+  return cut
 }
 
 function listAt(data: unknown, path: string): unknown[] | undefined {
@@ -180,7 +203,7 @@ function withList(data: unknown, path: string, items: unknown[]): unknown {
 export function plainResult(data: Record<string, unknown>, options: ResultOptions): ToolResult {
   const structured = { status: 'done', ...data }
   const max = options.maxResultBytes
-  if (!(max > 0) || byteLength(JSON.stringify(structured)) <= max) return finish('done', structured)
+  if (isShort(JSON.stringify(structured), max)) return finish('done', structured)
   const text = JSON.stringify(data)
   const shell = {
     status: 'done',
@@ -241,17 +264,28 @@ export function errorResult(error: unknown): ToolResult {
     return errorFields('INTERNAL', 'The tool failed. The details are not shown.')
   }
   const details = is.plainObject(error.details) ? error.details : {}
+  return errorFields(error.code, error.message, {
+    ...(error.status === undefined ? {} : { upstreamStatus: error.status }),
+    ...detailFields(error.code, details),
+  })
+}
+
+/** The parts of the details of an error that the model can see. */
+function detailFields(
+  code: BiscuitErrorCode,
+  { errors, body, rateLimit }: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
   const more: Record<string, unknown> = {}
-  if (error.status !== undefined) more['upstreamStatus'] = error.status
-  if (error.code === 'INVALID_INPUT' && is.array(details['errors'])) {
-    more['issues'] = sanitizeOutput(details['errors'].slice(0, 20))
+  if (code === 'INVALID_INPUT' && is.array(errors)) {
+    more['issues'] = sanitizeOutput(errors.slice(0, 20))
   }
   // The body of a failed response is text of the service.
-  if (is.nonEmptyString(details['body'])) more['upstream'] = untrusted(clip(details['body'], 500))
-  if (is.array(details['errors']) && error.code === 'UPSTREAM') {
-    more['upstream'] = untrusted(sanitizeOutput(details['errors'].slice(0, 10)))
+  if (is.nonEmptyString(body)) more['upstream'] = untrusted(clip(body, 500))
+  if (code === 'UPSTREAM' && is.array(errors)) {
+    more['upstream'] = untrusted(sanitizeOutput(errors.slice(0, 10)))
   }
-  const rateLimit = details['rateLimit'] as RateLimit | undefined
-  if (is.plainObject(rateLimit) && is.string(rateLimit.resetAt)) more['retryAt'] = rateLimit.resetAt
-  return errorFields(error.code, error.message, more)
+  if (is.plainObject(rateLimit) && is.string(rateLimit['resetAt'])) {
+    more['retryAt'] = rateLimit['resetAt']
+  }
+  return more
 }

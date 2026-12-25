@@ -29,9 +29,8 @@ function resolve(schema: JsonSchema, root: JsonSchema): JsonSchema {
   return is.plainObject(target) ? (target as JsonSchema) : {}
 }
 
-function compact(schema: unknown, root: JsonSchema, depth: number): JsonSchema {
-  if (!is.plainObject(schema)) return {}
-  const source = resolve(schema as JsonSchema, root)
+/** The keys of one level: the types, a short enum and a short description. */
+function ownKeys(source: JsonSchema): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const key of KEPT) if (source[key] !== undefined) out[key] = source[key]
   if (is.array(out['enum']) && out['enum'].length > MAX_ENUM) {
@@ -40,23 +39,33 @@ function compact(schema: unknown, root: JsonSchema, depth: number): JsonSchema {
   if (is.string(source['description'])) {
     out['description'] = clip(source['description'].trim(), MAX_DESCRIPTION)
   }
-  if (depth <= 0) return out
+  return out
+}
+
+/** The keys that hold other schemas. `next` makes the short form of each one. */
+function nestedKeys(source: JsonSchema, next: (schema: unknown) => JsonSchema): JsonSchema {
+  const out: Record<string, unknown> = {}
   if (is.plainObject(source['properties'])) {
     out['properties'] = Object.fromEntries(
-      Object.entries(source['properties']).map(([key, value]) => [
-        key,
-        compact(value, root, depth - 1),
-      ]),
+      Object.entries(source['properties']).map(([key, value]) => [key, next(value)]),
     )
   }
   if (is.array(source['required'])) out['required'] = source['required']
   if (source['additionalProperties'] === false) out['additionalProperties'] = false
-  if (is.plainObject(source['items'])) out['items'] = compact(source['items'], root, depth - 1)
+  if (is.plainObject(source['items'])) out['items'] = next(source['items'])
   for (const key of ['anyOf', 'oneOf', 'allOf']) {
     const list = source[key]
-    if (is.array(list)) out[key] = list.map(item => compact(item, root, depth - 1))
+    if (is.array(list)) out[key] = list.map(item => next(item))
   }
   return out
+}
+
+function compact(schema: unknown, root: JsonSchema, depth: number): JsonSchema {
+  if (!is.plainObject(schema)) return {}
+  const source = resolve(schema as JsonSchema, root)
+  const out = ownKeys(source)
+  if (depth <= 0) return out
+  return { ...out, ...nestedKeys(source, item => compact(item, root, depth - 1)) }
 }
 
 /**
