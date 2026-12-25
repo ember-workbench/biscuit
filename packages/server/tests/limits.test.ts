@@ -66,6 +66,29 @@ describe('a body with no declared length', () => {
     expect(seen).toHaveLength(1)
     expect(seen[0]).toBe(request)
   })
+
+  it('leaves the body for an authenticate hook that reads it, as before', async () => {
+    // For example a hook that checks a signature of the body.
+    const texts: string[] = []
+    const { handlerWith, connect } = rig()
+    await connect(alice)
+    const handler = handlerWith({
+      mcp: true,
+      authenticate: async request => {
+        texts.push(await request.clone().text())
+        return alice
+      },
+    })
+    const text = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} })
+    const request = new Request(`${API}/mcp`, {
+      method: 'POST',
+      headers: { ...headers, accept: 'application/json, text/event-stream' },
+      body: text,
+    })
+    const out = await check('POST', `${API}/mcp`, await handler(request))
+    expect(out.status).toBe(200)
+    expect(texts).toEqual([text])
+  })
 })
 
 describe('an onError hook that rejects', () => {

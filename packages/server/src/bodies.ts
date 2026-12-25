@@ -55,11 +55,18 @@ export async function readBytes(
 
 /**
  * The request for a handler that reads the body with no limit. A body with no declared length
- * is read here, so the result can be a new request.
+ * is read here, so the result can be a new request. The body of `request` stays unread: a hook
+ * of the host app can still read it.
  */
 export async function limitedRequest(request: Request, maxBytes: number): Promise<Request> {
   if (declaresLength(request, maxBytes) || !request.body) return request
-  return new Request(request, { body: await readBytes(request, maxBytes) })
+  try {
+    return new Request(request, { body: await readBytes(request.clone(), maxBytes) })
+  } catch (error) {
+    // The source of the body stops only when the copy and the first request both let it go.
+    request.body.cancel().catch(() => undefined)
+    throw error
+  }
 }
 
 function parseJson(request: Request, bytes: Uint8Array): unknown {
