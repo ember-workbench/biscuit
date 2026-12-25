@@ -7,6 +7,22 @@ function staticParts(path: string): string[] {
   return path.split('/').filter(part => part !== '' && !part.startsWith('{') && !VERSION.test(part))
 }
 
+/** The path as words: `/users/{id}` gives `users By id`. */
+function pathText(path: string): string {
+  return path
+    .split('/')
+    .filter(part => part !== '' && !VERSION.test(part))
+    .map(part => (part.startsWith('{') ? `By ${part.slice(1, -1)}` : part))
+    .join(' ')
+}
+
+function idParts(operationId: string): string[] {
+  return operationId
+    .split(/[/.:_]+/)
+    .map(camel)
+    .filter(part => part !== '')
+}
+
 const METHOD_VERB = {
   GET: 'get',
   POST: 'create',
@@ -34,17 +50,10 @@ export function restName(
   const group = camel(operation.tags[0] ?? staticParts(operation.path)[0] ?? 'api') || 'api'
   let parts: string[]
   if (operation.operationId) {
-    parts = operation.operationId
-      .split(/[/.:_]+/)
-      .map(camel)
-      .filter(part => part !== '')
+    parts = idParts(operation.operationId)
     if (parts.length < 2) parts = [group, parts[0] ?? camel(operation.method)]
   } else {
-    const rest = operation.path
-      .split('/')
-      .filter(part => part !== '' && !VERSION.test(part))
-      .map(part => (part.startsWith('{') ? `By ${part.slice(1, -1)}` : part))
-    parts = [group, camel(`${METHOD_VERB[operation.method]} ${rest.join(' ')}`)]
+    parts = [group, camel(`${METHOD_VERB[operation.method]} ${pathText(operation.path)}`)]
   }
   return [connector, ...parts].join('.')
 }

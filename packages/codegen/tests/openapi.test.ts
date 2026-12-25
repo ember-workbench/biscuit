@@ -341,6 +341,37 @@ describe('input', () => {
     expect(Object.keys(op.input['properties'] as Doc)).toEqual(['state', 'assignees'])
   })
 
+  it('hoists a property that has the name of an Object.prototype member', () => {
+    const op = one({
+      '/things': {
+        post: {
+          requestBody: jsonBody({
+            type: 'object',
+            properties: { constructor: { type: 'string' }, name: { type: 'string' } },
+            required: ['constructor', 'toString', 'name'],
+            anyOf: [{ required: ['name'], properties: { valueOf: { type: 'string' } } }],
+          }),
+          responses: ok,
+        },
+      },
+    })
+    expect(op.bodyKey).toBeUndefined()
+    expect(op.params).toEqual({ constructor: 'body', name: 'body' })
+    expect(op.input['required']).toEqual(['constructor', 'name'])
+    expect(op.input['anyOf']).toHaveLength(1)
+  })
+
+  it('keeps a body whole when it has a property named __proto__', () => {
+    // An assignment of this name to the input sets its prototype, so the property would go away.
+    const schema = JSON.parse(
+      '{"type":"object","properties":{"__proto__":{"type":"string"},"name":{"type":"string"}},"required":["__proto__"]}',
+    ) as Doc
+    const op = one({ '/a': { post: { requestBody: jsonBody(schema), responses: ok } } })
+    expect(op.bodyKey).toBe('body')
+    expect(op.params).toEqual({ body: 'body' })
+    expect(JSON.stringify(op.input['properties'])).toBe(JSON.stringify({ body: schema }))
+  })
+
   it('drops the second of two parameters with one name, and tells the caller', () => {
     const warnings: string[] = []
     const op = one(

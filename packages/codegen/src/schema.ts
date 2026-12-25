@@ -21,6 +21,18 @@ interface Target {
   readonly value: unknown
 }
 
+/** The path of the file that the `$ref` in the document `from` names. */
+function fileUri(file: string, ref: string, from: string): string {
+  if (isAbsolute(file)) return file
+  if (/^[a-z][a-z0-9+.-]*:/i.test(file)) {
+    throw new Error(`Cannot load the remote $ref "${ref}". Bundle the schema first.`)
+  }
+  if (from === MEMORY) {
+    throw new Error(`Cannot resolve the $ref "${ref}": pass the "file" option.`)
+  }
+  return resolve(dirname(from), file)
+}
+
 /** The root document and each file that a `$ref` loads. */
 export class Documents {
   private readonly loaded = new Map<string, unknown>()
@@ -44,16 +56,7 @@ export class Documents {
     const hash = ref.indexOf('#')
     const file = hash === -1 ? ref : ref.slice(0, hash)
     const pointer = hash === -1 ? '' : ref.slice(hash + 1)
-    let uri = from
-    if (file !== '') {
-      if (/^[a-z][a-z0-9+.-]*:/i.test(file) && !isAbsolute(file)) {
-        throw new Error(`Cannot load the remote $ref "${ref}". Bundle the schema first.`)
-      }
-      if (from === MEMORY && !isAbsolute(file)) {
-        throw new Error(`Cannot resolve the $ref "${ref}": pass the "file" option.`)
-      }
-      uri = isAbsolute(file) ? file : resolve(dirname(from), file)
-    }
+    const uri = file === '' ? from : fileUri(file, ref, from)
     const value = pointerGet(this.document(uri), pointer)
     if (value === undefined) throw new Error(`The $ref "${ref}" points at nothing (in ${from}).`)
     return { uri, pointer, value }
@@ -134,6 +137,37 @@ const DATA = new Set([
   'contentMediaType',
 ])
 
+type Kind = 'ref' | 'one' | 'list' | 'map' | 'data'
+
+/** The kind of each keyword that the converter knows. It drops each other keyword. */
+const KINDS = new Map<string, Kind>([
+  ...[...DATA].map(key => [key, 'data'] as const),
+  ...[...ONE, 'items'].map(key => [key, 'one'] as const),
+  ...[...LIST].map(key => [key, 'list'] as const),
+  ...[...MAP].map(key => [key, 'map'] as const),
+  ['$ref', 'ref'],
+])
+
+/** The check of the value, for each kind that needs one. */
+const FITS = new Map<Kind, (value: unknown) => boolean>([
+  ['ref', value => is.string(value)],
+  ['list', value => is.array(value)],
+  ['map', isDict],
+])
+
+/** The kind of a keyword with this value. A value of the wrong type is data. */
+function kindOf(key: string, value: unknown): Kind {
+  if (key === 'items' && is.array(value)) return 'list'
+  const kind = KINDS.get(key) ?? 'data'
+  const fits = FITS.get(kind)?.(value) ?? true
+  return fits ? kind : 'data'
+}
+
+/** The list form of `items` is the tuple of older drafts: `prefixItems` now. */
+function listName(key: string): string {
+  return key === 'items' ? 'prefixItems' : key
+}
+
 function distinct(values: readonly unknown[]): unknown[] {
   const seen = new Set<string>()
   return values.filter(value => {
@@ -144,22 +178,78 @@ function distinct(values: readonly unknown[]): unknown[] {
   })
 }
 
+/** The type of a Swagger 2 file. The `format` of the schema stays when it comes first. */
+function fileType(out: Dict): Dict {
+  return { type: 'string', format: out['format'] ?? 'binary' }
+}
+
+const DISTINCT = new Set(['required', 'enum'])
+const LISTS_ONLY = new Set(['required', 'examples'])
+
+/** Copies a keyword that holds data to `out`. Drops a keyword that it does not know. */
+function copyData(out: Dict, key: string, value: unknown): void {
+  if (!KINDS.has(key)) return
+  if (is.array(value)) {
+    out[key] = DISTINCT.has(key) ? distinct(value) : value
+    return
+  }
+  // Swagger 2 and draft 3 also use `required: true` on a property: not a list, so drop it.
+  if (LISTS_ONLY.has(key)) return
+  if (key === 'type' && value === 'file') Object.assign(out, fileType(out))
+  else out[key] = value
+}
+
+/** OpenAPI 3.0 has the draft 4 form: a boolean next to `minimum` or `maximum`. */
+function repairLimit(out: Dict, flag: string, limit: string): void {
+  if (!is.boolean(out[flag])) return
+  if (out[flag] && is.number(out[limit])) {
+    out[flag] = out[limit]
+    delete out[limit]
+  } else delete out[flag]
+}
+
+/** A schema with no keywords. */
+function plainSchema(node: unknown): Dict | boolean {
+  return is.boolean(node) ? node : {}
+}
+
+/** The last step for a schema: the limits, and `nullable` of the source `node`. */
+function finished(out: Dict, node: Dict): Dict {
+  repairLimit(out, 'exclusiveMinimum', 'minimum')
+  repairLimit(out, 'exclusiveMaximum', 'maximum')
+  return node['nullable'] === true || node['x-nullable'] === true ? nullable(out) : out
+}
+
+function withNullType(schema: Dict, types: readonly unknown[]): Dict {
+  if (types.includes('null')) return schema
+  const out: Dict = { ...schema, type: [...types, 'null'] }
+  if (is.array(schema['enum']) && !schema['enum'].includes(null)) {
+    out['enum'] = [...schema['enum'], null]
+  }
+  return out
+}
+
 /** Adds `null` to a schema (OpenAPI 3.0 `nullable`, Swagger `x-nullable`). */
 export function nullable(schema: Dict): Dict {
   const type = schema['type']
-  if (is.string(type) || is.array(type)) {
-    const types = is.array(type) ? type : [type]
-    if (types.includes('null')) return schema
-    const out: Dict = { ...schema, type: [...types, 'null'] }
-    if (is.array(schema['enum']) && !schema['enum'].includes(null)) {
-      out['enum'] = [...schema['enum'], null]
-    }
-    return out
-  }
+  if (is.array(type)) return withNullType(schema, type)
+  if (is.string(type)) return withNullType(schema, [type])
   const composed = ['$ref', 'oneOf', 'anyOf', 'allOf', 'enum', 'const'].some(key => key in schema)
   if (!composed) return schema
   const { description, ...rest } = schema
   return { ...(is.string(description) ? { description } : {}), anyOf: [rest, { type: 'null' }] }
+}
+
+/** The parts of a pointer that name its definition. */
+function localName(pointer: string): string[] {
+  const parts = pointer
+    .split('/')
+    .filter(part => part !== '')
+    .map(part => decodeURIComponent(part).replaceAll('~1', '/').replaceAll('~0', '~'))
+  const [a, b] = parts
+  if (parts.length === 3 && a === 'components' && b === 'schemas') return parts.slice(2)
+  if (parts.length === 2 && (a === 'definitions' || a === '$defs')) return parts.slice(1)
+  return parts.slice(-2)
 }
 
 /**
@@ -213,15 +303,7 @@ export class Bundler {
   }
 
   private defName(uri: string, pointer: string): string {
-    const parts = pointer
-      .split('/')
-      .filter(part => part !== '')
-      .map(part => decodeURIComponent(part).replaceAll('~1', '/').replaceAll('~0', '~'))
-    const [a, b, c] = parts
-    let local: string[]
-    if (parts.length === 3 && a === 'components' && b === 'schemas') local = [c!]
-    else if (parts.length === 2 && (a === 'definitions' || a === '$defs')) local = [b!]
-    else local = parts.slice(-2)
+    const local = localName(pointer)
     if (uri !== this.documents.rootUri) {
       local.unshift(basename(uri).replace(/(\.schema)?\.(json|ya?ml)$/i, ''))
     }
@@ -230,55 +312,31 @@ export class Bundler {
   }
 
   private walk(node: unknown, uri: string, refs: Set<Def>): Dict | boolean {
-    if (is.boolean(node)) return node
-    if (!isDict(node)) return {}
-    let out: Dict = {}
+    if (!isDict(node)) return plainSchema(node)
+    const out: Dict = {}
     for (const [key, value] of Object.entries(node)) {
-      if (!DATA.has(key) && !ONE.has(key) && !LIST.has(key) && !MAP.has(key)) continue
-      if (key === '$ref' && is.string(value)) {
-        const def = this.def(value, uri)
-        refs.add(def)
-        out['$ref'] = `#/$defs/${def.name}`
-      } else if (key === 'items') {
-        // The list form is the tuple of older drafts: `prefixItems` now.
-        if (is.array(value)) out['prefixItems'] = value.map(item => this.walk(item, uri, refs))
-        else out['items'] = this.walk(value, uri, refs)
-      } else if (ONE.has(key)) {
-        out[key] = this.walk(value, uri, refs)
-      } else if (LIST.has(key) && is.array(value)) {
-        out[key] = value.map(item => this.walk(item, uri, refs))
-      } else if (MAP.has(key) && isDict(value)) {
-        const entries = Object.entries(value).map(([name, item]) => [
-          name,
-          this.walk(item, uri, refs),
-        ])
-        out[key] = Object.fromEntries(entries)
-      } else if (key === 'required') {
-        // Swagger 2 and draft 3 also use `required: true` on a property: not a list, so drop it.
-        if (is.array(value)) out[key] = distinct(value)
-      } else if (key === 'enum' && is.array(value)) {
-        out[key] = distinct(value)
-      } else if (key === 'type' && value === 'file') {
-        out[key] = 'string'
-        out['format'] ??= 'binary'
-      } else if (key === 'examples' && !is.array(value)) {
-        continue
-      } else {
-        out[key] = value
+      switch (kindOf(key, value)) {
+        case 'ref': {
+          const def = this.def(value as string, uri)
+          refs.add(def)
+          out['$ref'] = `#/$defs/${def.name}`
+          break
+        }
+        case 'one':
+          out[key] = this.walk(value, uri, refs)
+          break
+        case 'list':
+          out[listName(key)] = (value as unknown[]).map(item => this.walk(item, uri, refs))
+          break
+        case 'map':
+          out[key] = Object.fromEntries(
+            Object.entries(value as Dict).map(([name, item]) => [name, this.walk(item, uri, refs)]),
+          )
+          break
+        default:
+          copyData(out, key, value)
       }
     }
-    // OpenAPI 3.0 has the draft 4 form: a boolean next to `minimum` or `maximum`.
-    for (const [flag, limit] of [
-      ['exclusiveMinimum', 'minimum'],
-      ['exclusiveMaximum', 'maximum'],
-    ] as const) {
-      if (!is.boolean(out[flag])) continue
-      if (out[flag] && is.number(out[limit])) {
-        out[flag] = out[limit]
-        delete out[limit]
-      } else delete out[flag]
-    }
-    if (node['nullable'] === true || node['x-nullable'] === true) out = nullable(out)
-    return out
+    return finished(out, node)
   }
 }
