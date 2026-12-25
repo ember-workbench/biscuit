@@ -6,9 +6,11 @@ import type {
   ConnectionStatus,
   Connector,
   Credentials,
+  HttpClient,
   HttpRequest,
   HttpResponse,
   RateLimit,
+  Store,
   SyncContext,
   SyncPage,
   SyncResource,
@@ -248,15 +250,46 @@ interface SliceResult {
   nextRunAt?: number
 }
 
-interface PassResult {
+/** The counts that a pass and a run add up. */
+interface Counts {
   runs: number
   pages: number
   changes: number
   errors: number
   rateLimited: number
   skipped: number
+}
+
+interface PassResult extends Counts {
   due: number
   nextRunAt?: number
+}
+
+/** One turn of one resource, under its lease. */
+interface Turn {
+  readonly connector: Connector
+  readonly resource: SyncResource
+  readonly lease: Lease
+  readonly controller: AbortController
+  /** The end of the budget of `runOnce`. */
+  readonly deadline: number | undefined
+  /** No page starts after this time, but for the first one. */
+  readonly sliceEnd: number
+  readonly context: SyncContext
+  readonly result: SliceResult
+  connection: Connection
+  state: SyncState
+  /** The last rate limit that the service stated in a response of this page. */
+  observed: RateLimit | undefined
+}
+
+type TurnStart = Pick<Turn, 'lease' | 'controller' | 'deadline' | 'result'>
+
+/** A failed pull: the error in a text with no secret, and the time of the failure. */
+interface Failure {
+  readonly time: Date
+  readonly code: string
+  readonly message: string
 }
 
 const SKIP_STATUSES: ReadonlySet<ConnectionStatus> = new Set([
@@ -341,6 +374,81 @@ function rateLimitOf(error: unknown): RateLimit | undefined {
   }
 }
 
+/** The time to wait for, when the service said that the limit is used up. */
+function waitOf(limit: RateLimit | undefined, time: number): number | undefined {
+  if (!limit || limit.remaining === undefined || limit.remaining > 0) return undefined
+  return timeAfter(limit.resetAt, time)
+}
+
+/** The time of a text, when it is after `time`. */
+function timeAfter(value: string | undefined, time: number): number | undefined {
+  const parsed = parseTime(value)
+  return parsed !== undefined && parsed > time ? parsed : undefined
+}
+
+const isoTime = (time: number): string => new Date(time).toISOString()
+
+/** The keys that have a value. */
+function defined<T extends object>(value: T): T {
+  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T
+}
+
+const emptySlice = (): SliceResult => ({
+  ran: false,
+  pages: 0,
+  changes: 0,
+  errors: 0,
+  rateLimited: 0,
+  stillDue: false,
+})
+
+const COUNTS = ['runs', 'pages', 'changes', 'errors', 'rateLimited', 'skipped'] as const
+
+const emptyCounts = (): Counts => ({
+  runs: 0,
+  pages: 0,
+  changes: 0,
+  errors: 0,
+  rateLimited: 0,
+  skipped: 0,
+})
+
+function addCounts(total: Counts, more: Counts): void {
+  for (const key of COUNTS) total[key] += more[key]
+}
+
+/** Adds the result of one turn to the result of its pass. */
+function addSlice(result: PassResult, slice: SliceResult): void {
+  addCounts(result, { ...slice, runs: slice.ran ? 1 : 0, skipped: slice.ran ? 0 : 1 })
+  if (slice.stillDue) result.due += 1
+  else if (slice.nextRunAt !== undefined) {
+    result.nextRunAt = earliest(result.nextRunAt, slice.nextRunAt)
+  }
+}
+
+/** `true` for a pass that read a page and left work that is due now. */
+const isOpen = ({ due, pages }: PassResult): boolean => due > 0 && pages > 0
+
+const nextRun = ({ nextRunAt }: PassResult): { nextRunAt?: string } =>
+  nextRunAt === undefined ? {} : { nextRunAt: isoTime(nextRunAt) }
+
+/** The HTTP client of a context, which also tells the rate limit of each response. */
+function watchedHttp(
+  http: HttpClient,
+  connector: Connector,
+  onLimit: (limit: RateLimit) => void,
+): HttpClient {
+  return {
+    async request<T = unknown>(request: HttpRequest): Promise<HttpResponse<T>> {
+      const response = await http.request<T>(request)
+      const { status, headers } = response
+      const limit = connector.rateLimit?.({ status, headers })
+      if (limit) onLimit(limit)
+      return response
+    },
+  }
+}
+
 /** The lifecycle event that the sync states of a connection ask for, when there is one. */
 function wantedEvent(
   status: ConnectionStatus,
@@ -351,58 +459,162 @@ function wantedEvent(
   const byName = new Map(states.map(state => [state.resource, state]))
   const failing = resources.some(resource => failuresOf(byName.get(resource.name)) >= degradedAfter)
   const allPolling = resources.every(resource => byName.get(resource.name)?.phase === 'poll')
-  if (status === 'backfill') return failing ? 'degrade' : allPolling ? 'backfillDone' : undefined
-  if (status === 'live') return failing ? 'degrade' : allPolling ? undefined : 'resync'
-  if (status === 'degraded') return failing ? undefined : allPolling ? 'recover' : 'resume'
+  switch (status) {
+    case 'backfill':
+    case 'live':
+      return failing ? 'degrade' : syncEvent(status, allPolling)
+    case 'degraded':
+      return failing ? undefined : syncEvent(status, allPolling)
+    default:
+      return undefined
+  }
+}
+
+/** The event of a connection with no failing resource. */
+function syncEvent(
+  status: 'backfill' | 'live' | 'degraded',
+  allPolling: boolean,
+): LifecycleEvent | undefined {
+  if (allPolling)
+    return ({ backfill: 'backfillDone', live: undefined, degraded: 'recover' } as const)[status]
+  return ({ backfill: undefined, live: 'resync', degraded: 'resume' } as const)[status]
+}
+
+// ───────────────────────────── The options ─────────────────────────────
+
+const atLeast = (least: number, value: number | undefined, byDefault: number): number =>
+  Math.max(least, value ?? byDefault)
+const wholeAtLeastOne = (value: number | undefined, byDefault: number): number =>
+  Math.max(1, Math.trunc(value ?? byDefault))
+
+/** The numbers of the options, with the defaults and the limits. */
+function limitsOf(options: WorkerOptions) {
+  const { backoff } = options
+  const backoffBaseMs = atLeast(1, backoff?.baseMs, 5000)
+  return {
+    concurrency: wholeAtLeastOne(options.concurrency, 4),
+    perConnection: wholeAtLeastOne(options.perConnection, 1),
+    slicePages: wholeAtLeastOne(options.slicePages, 20),
+    sliceMs: atLeast(0, options.sliceMs, 10_000),
+    defaultPollSeconds: atLeast(1, options.defaultPollSeconds, 300),
+    backoffBaseMs,
+    backoffFactor: atLeast(1, backoff?.factor, 2),
+    backoffMaxMs: atLeast(backoffBaseMs, backoff?.maxMs, 900_000),
+    degradedAfter: wholeAtLeastOne(options.degradedAfter, 3),
+    rateLimitFallbackMs: atLeast(1000, options.rateLimitFallbackMs, 60_000),
+    idleMs: atLeast(1, options.idleMs, 5000),
+    retryMs: atLeast(1, options.retryMs, 1000),
+  }
+}
+
+/** The lease of the options, else the one that the store can give. */
+function leasesOf(store: Store, options: WorkerOptions, now: () => Date): LeaseProvider {
+  if (options.lease) return options.lease
+  const { leaseMs } = options
+  const lease = store.lease
+  if (!isFunction(lease)) return deliveryLease(store, defined({ now, leaseMs }))
+  return storeLease(
+    { lease: (key, ttlMs) => lease.call(store, key, ttlMs) },
+    defined({ now, ttlMs: leaseMs }),
+  )
+}
+
+// ───────────────────────────── One page ─────────────────────────────
+
+/** The state of a resource that no worker read yet. */
+const firstState = (connection: Connection, resource: SyncResource): SyncState => ({
+  connectionId: connection.id,
+  resource: resource.name,
+  phase: 'backfill',
+  records: 0,
+})
+
+/** Where the resource is after a page: its phase and its cursor. */
+function stateAfter(
+  { state, connection, resource }: Turn,
+  { done, cursor, nextPoll }: SyncPage,
+): Pick<SyncState, 'connectionId' | 'resource' | 'phase' | 'cursor'> {
+  const next = cursor ?? state.cursor
+  return defined({
+    connectionId: connection.id,
+    resource: resource.name,
+    phase: done ? 'poll' : state.phase,
+    cursor: done ? (nextPoll ?? next) : next,
+  })
+}
+
+const eventOf = ({ connection, resource }: Turn): ResourceEvent => ({
+  connectionId: connection.id,
+  tenant: connection.tenant,
+  connector: connection.connector,
+  resource: resource.name,
+})
+
+// ───────────────────────────── The connections ─────────────────────────────
+
+const resolveTenants = async (
+  source: NonNullable<WorkerOptions['tenants']>,
+): Promise<readonly string[]> => (isFunction(source) ? await source() : source)
+
+/** Each connection of the store that is not removed, when the store can list them. */
+async function syncableConnections(store: Store): Promise<Connection[]> {
+  if (!isFunction(store.listSyncableConnections)) return []
+  const all: Connection[] = []
+  let cursor: string | undefined
+  for (let page = 0; page < 10_000; page += 1) {
+    const result = await store.listSyncableConnections(defined({ limit: 500, cursor }))
+    all.push(...result.connections)
+    cursor = result.cursor
+    if (cursor === undefined) break
+  }
+  return all
+}
+
+/** The connections of the worker: of the `connections` option, of its tenants, or of the store. */
+async function allConnections(store: Store, options: WorkerOptions): Promise<Connection[]> {
+  if (options.connections) return [...(await options.connections())]
+  if (options.tenants === undefined) return syncableConnections(store)
+  const all: Connection[] = []
+  for (const tenant of await resolveTenants(options.tenants)) {
+    all.push(...(await store.listConnections(tenant)))
+  }
+  return all
+}
+
+async function connectionOfTenants(
+  store: Store,
+  tenants: readonly string[],
+  connectionId: string,
+): Promise<Connection | undefined> {
+  for (const tenant of tenants) {
+    const found = await store.getConnection(tenant, connectionId)
+    if (found) return found
+  }
   return undefined
 }
 
-// ───────────────────────────── createWorker ─────────────────────────────
+/** One connection of the worker by its id. With `tenant`, a connection of that tenant. */
+async function findConnection(
+  store: Store,
+  options: WorkerOptions,
+  connectionId: string,
+  tenant: string | undefined,
+): Promise<Connection | undefined> {
+  if (tenant !== undefined) return connectionOfTenants(store, [tenant], connectionId)
+  if (!options.connections && options.tenants !== undefined) {
+    return connectionOfTenants(store, await resolveTenants(options.tenants), connectionId)
+  }
+  const found = (await allConnections(store, options)).find(({ id }) => id === connectionId)
+  if (!found || !options.connections) return found
+  return (await store.getConnection(found.tenant, found.id)) ?? found
+}
 
-export function createWorker(biscuit: Biscuit, options: WorkerOptions = {}): Worker {
-  const { store } = biscuit
-  const now = options.now ?? (() => new Date())
-  const sleep = options.sleep ?? defaultSleep
-  const logger = options.logger ?? {}
-  const concurrency = Math.max(1, Math.trunc(options.concurrency ?? 4))
-  const perConnection = Math.max(1, Math.trunc(options.perConnection ?? 1))
-  const slicePages = Math.max(1, Math.trunc(options.slicePages ?? 20))
-  const sliceMs = Math.max(0, options.sliceMs ?? 10_000)
-  const defaultPollSeconds = Math.max(1, options.defaultPollSeconds ?? 300)
-  const backoffBaseMs = Math.max(1, options.backoff?.baseMs ?? 5000)
-  const backoffFactor = Math.max(1, options.backoff?.factor ?? 2)
-  const backoffMaxMs = Math.max(backoffBaseMs, options.backoff?.maxMs ?? 900_000)
-  const degradedAfter = Math.max(1, Math.trunc(options.degradedAfter ?? 3))
-  const rateLimitFallbackMs = Math.max(1000, options.rateLimitFallbackMs ?? 60_000)
-  const idleMs = Math.max(1, options.idleMs ?? 5000)
-  const retryMs = Math.max(1, options.retryMs ?? 1000)
-  const storeLeaseFn = store.lease
-  const leases =
-    options.lease ??
-    (isFunction(storeLeaseFn)
-      ? storeLease(
-          { lease: (key, ttlMs) => storeLeaseFn.call(store, key, ttlMs) },
-          { now, ...(options.leaseMs === undefined ? {} : { ttlMs: options.leaseMs }) },
-        )
-      : deliveryLease(store, {
-          now,
-          ...(options.leaseMs === undefined ? {} : { leaseMs: options.leaseMs }),
-        }))
+// ───────────────────────────── The events ─────────────────────────────
 
+type Emit = <E extends keyof WorkerEvents>(event: E, payload: WorkerEvents[E]) => void
+
+function createEvents(logger: WorkerLogger): { readonly emit: Emit; readonly on: Worker['on'] } {
   const listeners = new Map<keyof WorkerEvents, Set<(payload: never) => void>>()
-  /** Keys of (connection, resource) that this process runs now. */
-  const running = new Set<string>()
-  const controllers = new Set<AbortController>()
-  const activeRuns = new Set<Promise<unknown>>()
-  /** A rate limit belongs to the grant, so each resource of the connection waits for it. */
-  const connectionWait = new Map<string, number>()
-  const unknownConnectors = new Set<string>()
-  let rotation = 0
-  let stopping = false
-  let loop: Promise<void> | undefined
-  let wake = new AbortController()
-
-  const keyOf = (connectionId: string, resource: string): string => `${connectionId}/${resource}`
 
   function emit<E extends keyof WorkerEvents>(event: E, payload: WorkerEvents[E]): void {
     for (const listener of [...(listeners.get(event) ?? [])]) {
@@ -414,47 +626,27 @@ export function createWorker(biscuit: Biscuit, options: WorkerOptions = {}): Wor
     }
   }
 
-  async function resolveTenants(): Promise<readonly string[]> {
-    const source = options.tenants
-    if (source === undefined) return []
-    return isFunction(source) ? await source() : source
+  function on<E extends keyof WorkerEvents>(
+    event: E,
+    listener: (payload: WorkerEvents[E]) => void,
+  ): () => void {
+    let set = listeners.get(event)
+    if (!set) listeners.set(event, (set = new Set()))
+    set.add(listener as (payload: never) => void)
+    return () => void set.delete(listener as (payload: never) => void)
   }
 
-  /** Each connection of the store that is not removed, when the store can list them. */
-  async function syncableConnections(): Promise<Connection[] | undefined> {
-    if (!isFunction(store.listSyncableConnections)) return undefined
-    const all: Connection[] = []
-    let cursor: string | undefined
-    for (let page = 0; page < 10_000; page += 1) {
-      const result = await store.listSyncableConnections({
-        limit: 500,
-        ...(cursor === undefined ? {} : { cursor }),
-      })
-      all.push(...result.connections)
-      cursor = result.cursor
-      if (cursor === undefined) break
-    }
-    return all
-  }
+  return { emit, on }
+}
 
-  async function listConnections(only?: readonly string[]): Promise<Connection[]> {
-    let all: Connection[]
-    if (options.connections) {
-      all = [...(await options.connections())]
-    } else if (options.tenants !== undefined) {
-      all = []
-      for (const tenant of await resolveTenants()) {
-        all.push(...(await store.listConnections(tenant)))
-      }
-    } else {
-      all = (await syncableConnections()) ?? []
-    }
-    if (!only) return all
-    const wanted = new Set(only)
-    return all.filter(connection => wanted.has(connection.id))
-  }
+// ───────────────────────────── The lifecycle ─────────────────────────────
 
-  // ── lifecycle ──
+/** Writes the status of a connection, as its lifecycle machine permits. */
+function createLifecycle(
+  store: Store,
+  facts: { readonly logger: WorkerLogger; readonly emit: Emit; readonly degradedAfter: number },
+) {
+  const { logger, emit, degradedAfter } = facts
 
   /**
    * Sends one event to the lifecycle machine, at the status that the store has now. The store
@@ -465,42 +657,41 @@ export function createWorker(biscuit: Biscuit, options: WorkerOptions = {}): Wor
     if (!fresh) return known
     const to = nextStatus(fresh.status, event)
     if (to === undefined) {
-      if (fresh.status !== known.status) {
-        // Another process moved it (core writes `needs-reauth` itself). Report what we see.
-        emit('status-change', {
-          connectionId: fresh.id,
-          tenant: fresh.tenant,
-          from: known.status,
-          to: fresh.status,
-          event,
-          written: false,
-        })
-      } else {
-        logger.debug?.('The lifecycle refused an event.', {
-          connectionId: fresh.id,
-          status: fresh.status,
-          event,
-        })
-      }
+      reportRefused(known, fresh, event)
       return fresh
     }
     const updated = await store.updateConnection(fresh.tenant, fresh.id, { status: to })
-    logger.info?.('The connection changed its status.', {
+    const change = {
       connectionId: fresh.id,
       tenant: fresh.tenant,
       from: fresh.status,
       to,
       event,
-    })
+    }
+    logger.info?.('The connection changed its status.', { ...change })
+    emit('status-change', { ...change, written: true })
+    return updated
+  }
+
+  /** The lifecycle machine did not take the event at the status that the store has. */
+  function reportRefused(known: Connection, fresh: Connection, event: LifecycleEvent): void {
+    if (fresh.status === known.status) {
+      logger.debug?.('The lifecycle refused an event.', {
+        connectionId: fresh.id,
+        status: fresh.status,
+        event,
+      })
+      return
+    }
+    // Another process moved it (core writes `needs-reauth` itself). Report what we see.
     emit('status-change', {
       connectionId: fresh.id,
       tenant: fresh.tenant,
-      from: fresh.status,
-      to,
+      from: known.status,
+      to: fresh.status,
       event,
-      written: true,
+      written: false,
     })
-    return updated
   }
 
   /** Brings the stored status in line with the sync states of the connection. */
@@ -512,26 +703,394 @@ export function createWorker(biscuit: Biscuit, options: WorkerOptions = {}): Wor
     return event ? advance(fresh, event) : fresh
   }
 
-  // ── one turn of one resource ──
+  return { advance, settle }
+}
 
-  const pollMs = (resource: SyncResource): number =>
-    Math.max(1, resource.pollSeconds ?? defaultPollSeconds) * 1000
+// ───────────────────────────── Rate limits and failures ─────────────────────────────
 
-  function backoffMs(failures: number): number {
-    return Math.min(backoffBaseMs * backoffFactor ** Math.max(0, failures - 1), backoffMaxMs)
+/** A rate limit belongs to the grant, so each resource of the connection waits for it. */
+interface Waits {
+  /** The time until which the connection waits. 0: it does not wait. */
+  until(connectionId: string): number
+  forget(connectionId: string): void
+  note(connection: Connection, resource: SyncResource, until: number, time: number): void
+}
+
+function createWaits(logger: WorkerLogger, emit: Emit): Waits {
+  const connectionWait = new Map<string, number>()
+
+  function note(connection: Connection, resource: SyncResource, until: number, time: number): void {
+    connectionWait.set(connection.id, Math.max(connectionWait.get(connection.id) ?? 0, until))
+    const payload = {
+      connectionId: connection.id,
+      tenant: connection.tenant,
+      connector: connection.connector,
+      resource: resource.name,
+      until: isoTime(until),
+      waitMs: until - time,
+    }
+    logger.info?.('The service rate limit is used up. The worker waits.', payload)
+    emit('rate-limit', payload)
   }
 
-  async function runSlice(task: Task, deadline: number | undefined): Promise<SliceResult> {
-    const { connector, resource } = task
-    const key = keyOf(task.connection.id, resource.name)
-    const result: SliceResult = {
-      ran: false,
-      pages: 0,
-      changes: 0,
-      errors: 0,
-      rateLimited: 0,
-      stillDue: false,
+  return {
+    until: connectionId => connectionWait.get(connectionId) ?? 0,
+    forget: connectionId => void connectionWait.delete(connectionId),
+    note,
+  }
+}
+
+interface FailureTools {
+  readonly logger: WorkerLogger
+  readonly emit: Emit
+  readonly limits: ReturnType<typeof limitsOf>
+  readonly now: () => Date
+  readonly lifecycle: ReturnType<typeof createLifecycle>
+  readonly waits: Waits
+}
+
+/** Makes the function that stores and reports a pull that failed. */
+function createFailures(
+  store: Store,
+  { logger, emit, limits, now, lifecycle, waits }: FailureTools,
+): (turn: Turn, error: unknown) => Promise<void> {
+  async function fail(turn: Turn, error: unknown): Promise<void> {
+    const time = now()
+    const credentials = await credentialsOf(turn.connection)
+    const message = safeErrorText(error, credentials)
+    if (isBiscuitError(error, 'RATE_LIMITED')) return waitForLimit(turn, error, time)
+    turn.result.errors += 1
+    const code = isBiscuitError(error) ? error.code : 'ERROR'
+    if (code === 'NEEDS_REAUTH') return needsReauth(turn, { time, code, message })
+    return backOff(turn, { time, code, message })
+  }
+
+  async function credentialsOf(connection: Connection): Promise<Credentials | undefined> {
+    try {
+      return await store.getCredentials(connection.id)
+    } catch {
+      return undefined
     }
+  }
+
+  /** The service said that the limit is used up. It is no failure of the resource. */
+  async function waitForLimit(turn: Turn, error: unknown, time: Date): Promise<void> {
+    const { connection, state, result } = turn
+    const limit = rateLimitOf(error) ?? turn.observed
+    const until =
+      timeAfter(limit?.resetAt, time.getTime()) ?? time.getTime() + limits.rateLimitFallbackMs
+    await store.setSyncState({
+      ...state,
+      lastRunAt: time.toISOString(),
+      nextRunAt: isoTime(until),
+      error: limitedText(new Date(until)),
+    })
+    result.rateLimited += 1
+    result.nextRunAt = until
+    waits.note(connection, turn.resource, until, time.getTime())
+  }
+
+  async function needsReauth(turn: Turn, { time, code, message }: Failure): Promise<void> {
+    const failures = failuresOf(turn.state) + 1
+    // No retry time: the resource is due as soon as a person connects again.
+    await store.setSyncState({
+      ...turn.state,
+      lastRunAt: time.toISOString(),
+      nextRunAt: time.toISOString(),
+      error: failedText(failures, message),
+    })
+    logger.warn?.('The connection needs a new grant.', { ...eventOf(turn), error: message })
+    emit('error', { ...eventOf(turn), code, message, failures })
+    await lifecycle.advance(turn.connection, 'expire')
+  }
+
+  async function backOff(turn: Turn, { time, code, message }: Failure): Promise<void> {
+    const failures = failuresOf(turn.state) + 1
+    const { backoffBaseMs, backoffFactor, backoffMaxMs } = limits
+    const wait = Math.min(backoffBaseMs * backoffFactor ** (failures - 1), backoffMaxMs)
+    const nextRunAt = time.getTime() + wait
+    await store.setSyncState({
+      ...turn.state,
+      lastRunAt: time.toISOString(),
+      nextRunAt: isoTime(nextRunAt),
+      error: failedText(failures, message),
+    })
+    turn.result.nextRunAt = nextRunAt
+    const event = eventOf(turn)
+    const next = { failures, nextRunAt: isoTime(nextRunAt) }
+    logger.warn?.('A pull failed. The worker backs off.', {
+      ...event,
+      code,
+      error: message,
+      ...next,
+    })
+    emit('error', { ...event, code, message, ...next })
+    if (failures >= limits.degradedAfter) await lifecycle.settle(turn.connection, turn.connector)
+  }
+
+  return fail
+}
+
+// ───────────────────────────── The status ─────────────────────────────
+
+/** The sum of the records that each resource has, and the sum that the host app expects. */
+async function estimate(
+  connection: Connection,
+  resources: readonly SyncResource[],
+  list: readonly ResourceSyncStatus[],
+  options: WorkerOptions,
+): Promise<{ total: number; read: number } | undefined> {
+  if (!options.estimateTotal) return undefined
+  let total = 0
+  let read = 0
+  for (const [index, resource] of resources.entries()) {
+    const item = list[index]
+    if (!item) return undefined
+    read += item.records
+    // A finished resource counts in full.
+    if (item.phase === 'poll') total += item.records
+    else {
+      const expected = await options.estimateTotal(connection, resource)
+      if (!isCount(expected)) return undefined
+      total += Math.max(expected, item.records)
+    }
+  }
+  return { total, read }
+}
+
+const isCount = (value: unknown): value is number =>
+  isNumber(value) && Number.isFinite(value) && value > 0
+
+async function progressOf(
+  connection: Connection,
+  resources: readonly SyncResource[],
+  list: readonly ResourceSyncStatus[],
+  options: WorkerOptions,
+): Promise<BackfillProgress> {
+  const resourcesTotal = list.length
+  const resourcesDone = list.filter(item => item.phase === 'poll').length
+  const records = list.reduce((sum, item) => sum + item.records, 0)
+  const counts = { resourcesDone, resourcesTotal, records }
+  if (resourcesDone === resourcesTotal) {
+    const note =
+      resourcesTotal === 0 ? 'This connector has nothing to sync.' : 'The backfill is complete.'
+    return { ...counts, percent: 100, known: true, note }
+  }
+  const sums = await estimate(connection, resources, list, options)
+  return sums ? knownProgress(counts, sums) : unknownProgress(counts)
+}
+
+type ProgressCounts = Pick<BackfillProgress, 'resourcesDone' | 'resourcesTotal' | 'records'>
+
+const unknownProgress = (counts: ProgressCounts): BackfillProgress => ({
+  ...counts,
+  known: false,
+  note:
+    `The backfill finished ${counts.resourcesDone} of ${counts.resourcesTotal} resources and read ` +
+    `${counts.records} records. The service gives no total, so the percent is not known.`,
+})
+
+const knownProgress = (
+  counts: ProgressCounts,
+  { total, read }: { readonly total: number; readonly read: number },
+): BackfillProgress => ({
+  ...counts,
+  total,
+  // 100 is for a complete backfill only.
+  percent: Math.min(99, Math.floor((read / total) * 100)),
+  known: true,
+  note: `The backfill read ${read} of about ${total} records. The total is an estimate of the host app.`,
+})
+
+/** One word for a panel. */
+function activityOf(
+  state: SyncState | undefined,
+  facts: { readonly failed: boolean; readonly waiting: boolean; readonly stopped: boolean },
+): ResourceActivity {
+  if (facts.stopped) return 'stopped'
+  if (facts.waiting) return 'rate-limited'
+  if (facts.failed) return 'failing'
+  if (!state) return 'not-started'
+  return state.phase === 'poll' ? 'polling' : 'backfill'
+}
+
+/** What the error text of a sync state says at a time. */
+function stateFacts(state: SyncState | undefined, time: number) {
+  const issue = readIssue(state?.error)
+  const until = issue.kind === 'rate-limited' ? timeAfter(issue.until, time) : undefined
+  return {
+    failure: issue.kind === 'failed' ? issue : undefined,
+    wait:
+      until === undefined
+        ? {}
+        : { rateLimitedUntil: isoTime(until), rateLimitWaitMs: until - time },
+    waiting: until !== undefined,
+  }
+}
+
+function createConnectorLookup(
+  biscuit: Biscuit,
+  logger: WorkerLogger,
+): (connection: Connection) => Connector | undefined {
+  const unknownConnectors = new Set<string>()
+
+  /** The connector of a connection. A connector that is not known gives one warning. */
+  function connectorOf({ connector: id }: Connection): Connector | undefined {
+    const connector = biscuit.connectors.get(id)
+    if (!connector && !unknownConnectors.has(id)) {
+      unknownConnectors.add(id)
+      logger.warn?.('A connection has a connector that this worker does not know.', {
+        connector: id,
+      })
+    }
+    return connector
+  }
+
+  return connectorOf
+}
+
+interface QueueHooks {
+  canStart(): boolean
+  /** `true` while the connection of the task waits for a rate limit. */
+  isWaiting(task: Task): boolean
+  /** Must not reject. */
+  run(task: Task): Promise<void>
+}
+
+/** Runs the tasks of a queue, some at one time. It leaves the tasks that it did not start. */
+async function runQueue(
+  queue: Task[],
+  limits: { readonly concurrency: number; readonly perConnection: number },
+  hooks: QueueHooks,
+): Promise<void> {
+  const inFlight = new Set<Promise<void>>()
+  const busy = new Map<string, number>()
+  const busyWith = (task: Task): number => busy.get(task.connection.id) ?? 0
+  /** Takes the first task whose connection is free out of the queue. */
+  const take = (): Task | undefined => {
+    const index = queue.findIndex(
+      task => busyWith(task) < limits.perConnection && !hooks.isWaiting(task),
+    )
+    return index < 0 ? undefined : queue.splice(index, 1)[0]
+  }
+  const start = (task: Task): void => {
+    busy.set(task.connection.id, busyWith(task) + 1)
+    const run: Promise<void> = hooks.run(task).finally(() => {
+      busy.set(task.connection.id, busyWith(task) - 1)
+      inFlight.delete(run)
+    })
+    inFlight.add(run)
+  }
+  for (;;) {
+    const task = hooks.canStart() && inFlight.size < limits.concurrency ? take() : undefined
+    if (task) start(task)
+    else if (inFlight.size === 0) return
+    else await Promise.race(inFlight)
+  }
+}
+
+/** The key of one resource of one connection. */
+const keyOf = (connectionId: string, resource: string): string => `${connectionId}/${resource}`
+
+/** Makes `status()` of a worker. `running` has the keys that the worker runs now. */
+function createStatus(
+  biscuit: Biscuit,
+  options: WorkerOptions,
+  facts: { readonly now: () => Date; readonly running: ReadonlySet<string> },
+): Worker['status'] {
+  const { store } = biscuit
+  const { now, running } = facts
+  const { defaultPollSeconds } = limitsOf(options)
+
+  async function status(
+    connectionId: string,
+    request: { tenant?: string } = {},
+  ): Promise<ConnectionSyncStatus> {
+    const connection = await findConnection(store, options, connectionId, request.tenant)
+    if (!connection) {
+      throw new BiscuitError('NOT_FOUND', `Connection ${connectionId} was not found.`)
+    }
+    const resources = biscuit.connectors.get(connection.connector)?.sync ?? []
+    const states = new Map(
+      (await store.listSyncStates(connection.id)).map(state => [state.resource, state]),
+    )
+    const time = now().getTime()
+    const list = resources.map(resource =>
+      resourceStatus(connection, resource, states.get(resource.name), time),
+    )
+    return {
+      connectionId: connection.id,
+      tenant: connection.tenant,
+      connector: connection.connector,
+      status: connection.status,
+      resources: list,
+      backfill: await progressOf(connection, resources, list, options),
+    }
+  }
+
+  function resourceStatus(
+    connection: Connection,
+    resource: SyncResource,
+    state: SyncState | undefined,
+    time: number,
+  ): ResourceSyncStatus {
+    const stopped = connection.status === 'needs-reauth' || connection.status === 'removed'
+    const { failure, wait, waiting } = stateFacts(state, time)
+    return {
+      resource: resource.name,
+      types: resource.types,
+      phase: state?.phase ?? 'backfill',
+      activity: activityOf(state, { failed: failure !== undefined, waiting, stopped }),
+      running: running.has(keyOf(connection.id, resource.name)),
+      records: state?.records ?? 0,
+      pollSeconds: resource.pollSeconds ?? defaultPollSeconds,
+      ...defined({
+        lastRunAt: state?.lastRunAt,
+        nextRunAt: state?.nextRunAt,
+        error: failure?.message,
+      }),
+      failures: failure?.failures ?? 0,
+      ...wait,
+    }
+  }
+
+  return status
+}
+
+// ───────────────────────────── createWorker ─────────────────────────────
+
+export function createWorker(biscuit: Biscuit, options: WorkerOptions = {}): Worker {
+  const { store } = biscuit
+  const now = options.now ?? (() => new Date())
+  const sleep = options.sleep ?? defaultSleep
+  const logger = options.logger ?? {}
+  const limits = limitsOf(options)
+  const { degradedAfter, idleMs, retryMs } = limits
+  const leases = leasesOf(store, options, now)
+  const { emit, on } = createEvents(logger)
+  const lifecycle = createLifecycle(store, { logger, emit, degradedAfter })
+  const { advance, settle } = lifecycle
+  const waits = createWaits(logger, emit)
+  const connectorOf = createConnectorLookup(biscuit, logger)
+  const fail = createFailures(store, { logger, emit, limits, now, lifecycle, waits })
+
+  /** Keys of (connection, resource) that this process runs now. */
+  const running = new Set<string>()
+  const controllers = new Set<AbortController>()
+  const activeRuns = new Set<Promise<unknown>>()
+  let rotation = 0
+  let stopping = false
+  let loop: Promise<void> | undefined
+  let wake = new AbortController()
+
+  const isPast = (deadline: number | undefined): boolean =>
+    deadline !== undefined && now().getTime() >= deadline
+
+  // ── one turn of one resource ──
+
+  async function runSlice(task: Task, deadline: number | undefined): Promise<SliceResult> {
+    const key = keyOf(task.connection.id, task.resource.name)
+    const result = emptySlice()
     if (running.has(key)) return result
     running.add(key)
     let lease: Lease | undefined
@@ -539,141 +1098,9 @@ export function createWorker(biscuit: Biscuit, options: WorkerOptions = {}): Wor
     controllers.add(controller)
     try {
       lease = await leases.acquire(key)
-      if (!lease) {
-        // Another worker has it. The loop looks again after `retryMs`.
-        result.stillDue = true
-        return result
-      }
-      // Read again under the lease: another worker may have done the work a moment ago.
-      let connection = await store.getConnection(task.connection.tenant, task.connection.id)
-      if (!connection || SKIP_STATUSES.has(connection.status)) return result
-      let state: SyncState = (await store.getSyncState(connection.id, resource.name)) ?? {
-        connectionId: connection.id,
-        resource: resource.name,
-        phase: 'backfill',
-        records: 0,
-      }
-      const due = parseTime(state.nextRunAt)
-      if (due !== undefined && due > now().getTime()) {
-        result.nextRunAt = due
-        return result
-      }
-      result.ran = true
-
-      let observed: RateLimit | undefined
-      const base = biscuit.context(connection, controller.signal)
-      const context: SyncContext = {
-        ...base,
-        http: {
-          async request<T = unknown>(request: HttpRequest): Promise<HttpResponse<T>> {
-            const response = await base.http.request<T>(request)
-            const limit = connector.rateLimit?.({
-              status: response.status,
-              headers: response.headers,
-            })
-            if (limit) observed = limit
-            return response
-          },
-        },
-      }
-
-      const started = now().getTime()
-      const sliceEnd = started + sliceMs
-      for (;;) {
-        const time = now().getTime()
-        const halted = stopping || (deadline !== undefined && time >= deadline)
-        const sliceOver = result.pages >= slicePages || (result.pages > 0 && time >= sliceEnd)
-        if (halted || sliceOver || time >= lease.expiresAt) {
-          result.stillDue = true
-          break
-        }
-
-        const before = state
-        let page: SyncPage
-        try {
-          page = await resource.pull(context, state.cursor)
-          if (!page.done && page.cursor === undefined) {
-            throw new Error(
-              `Resource "${resource.name}" returned a page with no cursor and done: false.`,
-            )
-          }
-          // A lease that can renew asks the lock itself, right before the write of the page.
-          const kept = lease.renew ? await lease.renew() : true
-          if (!kept || now().getTime() >= lease.expiresAt) {
-            // The pull took longer than the lease. Another worker may run now, so this page
-            // is dropped: nothing is written, and the cursor does not move.
-            logger.warn?.('A pull outlived its lease. The page is dropped.', {
-              connectionId: connection.id,
-              resource: resource.name,
-            })
-            result.stillDue = true
-            break
-          }
-          await biscuit.apply(connection, page.changes)
-        } catch (error) {
-          if (controller.signal.aborted) {
-            result.stillDue = true
-            break
-          }
-          await fail(connection, state, error, observed, result)
-          break
-        }
-
-        const time2 = now()
-        const count = page.changes.length
-        const limitedUntil = waitOf(observed, time2.getTime())
-        let nextRunAt = page.done ? time2.getTime() + pollMs(resource) : time2.getTime()
-        if (limitedUntil !== undefined) nextRunAt = Math.max(nextRunAt, limitedUntil)
-        const cursor = page.done
-          ? (page.nextPoll ?? page.cursor ?? state.cursor)
-          : (page.cursor ?? state.cursor)
-        state = {
-          connectionId: connection.id,
-          resource: resource.name,
-          phase: page.done ? 'poll' : state.phase,
-          ...(cursor === undefined ? {} : { cursor }),
-          lastRunAt: time2.toISOString(),
-          nextRunAt: new Date(nextRunAt).toISOString(),
-          records: state.records + count,
-          ...(limitedUntil === undefined ? {} : { error: limitedText(new Date(limitedUntil)) }),
-        }
-        // The cursor is stored after each page. A crash here reads this one page again: the
-        // changes are upserts, so the mirror stays right.
-        await store.setSyncState(state)
-        result.pages += 1
-        result.changes += count
-        result.nextRunAt = nextRunAt
-        emit('page', {
-          connectionId: connection.id,
-          tenant: connection.tenant,
-          connector: connector.id,
-          resource: resource.name,
-          phase: before.phase,
-          changes: count,
-          records: state.records,
-          done: page.done,
-        })
-        logger.debug?.('A page is stored.', {
-          connectionId: connection.id,
-          resource: resource.name,
-          phase: before.phase,
-          changes: count,
-          done: page.done,
-        })
-
-        const recovered = failuresOf(before) > 0 || connection.status === 'degraded'
-        const finishedBackfill = page.done && before.phase === 'backfill'
-        if (recovered || finishedBackfill) connection = await settle(connection, connector)
-
-        if (limitedUntil !== undefined) {
-          noteRateLimit(connection, resource, limitedUntil, time2.getTime())
-          result.rateLimited += 1
-          break
-        }
-        observed = undefined
-        if (page.done) break
-      }
-      return result
+      if (lease) await runPages(await openTurn(task, { lease, controller, deadline, result }))
+      // Another worker has it. The loop looks again after `retryMs`.
+      else result.stillDue = true
     } catch (error) {
       // A store error outside a page. The state did not change; the next pass tries again.
       result.errors += 1
@@ -681,163 +1108,213 @@ export function createWorker(biscuit: Biscuit, options: WorkerOptions = {}): Wor
       result.nextRunAt = now().getTime() + retryMs
       logger.error?.('A turn of the worker failed.', {
         connectionId: task.connection.id,
-        resource: resource.name,
+        resource: task.resource.name,
         error: safeErrorText(error),
       })
-      return result
     } finally {
       controllers.delete(controller)
       running.delete(key)
       if (lease) await lease.release().catch(() => undefined)
     }
+    return result
   }
 
-  /** The time to wait for, when the service said that the limit is used up. */
-  function waitOf(limit: RateLimit | undefined, time: number): number | undefined {
-    if (!limit || limit.remaining === undefined || limit.remaining > 0) return undefined
-    const reset = parseTime(limit.resetAt)
-    return reset !== undefined && reset > time ? reset : undefined
+  /** Runs page after page until the turn is over. Each page stores its own cursor. */
+  async function runPages(turn: Turn | undefined): Promise<void> {
+    if (!turn) return
+    let isOver = false
+    while (!isOver) isOver = !canGoOn(turn) || !(await runPage(turn))
   }
 
-  function noteRateLimit(
-    connection: Connection,
-    resource: SyncResource,
-    until: number,
-    time: number,
-  ): void {
-    connectionWait.set(connection.id, Math.max(connectionWait.get(connection.id) ?? 0, until))
-    const payload = {
-      connectionId: connection.id,
-      tenant: connection.tenant,
-      connector: connection.connector,
-      resource: resource.name,
-      until: new Date(until).toISOString(),
-      waitMs: until - time,
+  /** The turn of a task, or `undefined` when the work is not due any more. */
+  async function openTurn(task: Task, given: TurnStart): Promise<Turn | undefined> {
+    const { connector, resource } = task
+    const { result } = given
+    // Read again under the lease: another worker may have done the work a moment ago.
+    const connection = await store.getConnection(task.connection.tenant, task.connection.id)
+    if (!connection || SKIP_STATUSES.has(connection.status)) return undefined
+    const state =
+      (await store.getSyncState(connection.id, resource.name)) ?? firstState(connection, resource)
+    const due = timeAfter(state.nextRunAt, now().getTime())
+    if (due !== undefined) {
+      result.nextRunAt = due
+      return undefined
     }
-    logger.info?.('The service rate limit is used up. The worker waits.', payload)
-    emit('rate-limit', payload)
-  }
-
-  async function fail(
-    connection: Connection,
-    state: SyncState,
-    error: unknown,
-    observed: RateLimit | undefined,
-    result: SliceResult,
-  ): Promise<void> {
-    const time = now()
-    const { resource } = state
-    const connector = biscuit.connectors.get(connection.connector)
-    const syncResource = connector?.sync?.find(candidate => candidate.name === resource)
-    let credentials: Credentials | undefined
-    try {
-      credentials = await store.getCredentials(connection.id)
-    } catch {
-      credentials = undefined
-    }
-    const message = safeErrorText(error, credentials)
-    const code = isBiscuitError(error) ? error.code : 'ERROR'
-    const event = {
-      connectionId: connection.id,
-      tenant: connection.tenant,
-      connector: connection.connector,
+    result.ran = true
+    const base = biscuit.context(connection, given.controller.signal)
+    const turn: Turn = {
+      ...given,
+      connector,
       resource,
+      connection,
+      state,
+      observed: undefined,
+      context: {
+        ...base,
+        http: watchedHttp(base.http, connector, limit => (turn.observed = limit)),
+      },
+      sliceEnd: now().getTime() + limits.sliceMs,
     }
+    return turn
+  }
 
-    if (isBiscuitError(error, 'RATE_LIMITED')) {
-      const limit = rateLimitOf(error) ?? observed
-      const reset = parseTime(limit?.resetAt)
-      const until =
-        reset !== undefined && reset > time.getTime() ? reset : time.getTime() + rateLimitFallbackMs
-      await store.setSyncState({
-        ...state,
-        lastRunAt: time.toISOString(),
-        nextRunAt: new Date(until).toISOString(),
-        error: limitedText(new Date(until)),
-      })
-      result.rateLimited += 1
-      result.nextRunAt = until
-      if (syncResource) noteRateLimit(connection, syncResource, until, time.getTime())
-      return
+  /** `false` when the turn must start no page. The resource is then still due. */
+  function canGoOn({ deadline, lease, sliceEnd, result }: Turn): boolean {
+    const time = now().getTime()
+    const isHalted = stopping || (deadline !== undefined && time >= deadline)
+    const isSliceOver = result.pages >= limits.slicePages || (result.pages > 0 && time >= sliceEnd)
+    if (!isHalted && !isSliceOver && time < lease.expiresAt) return true
+    result.stillDue = true
+    return false
+  }
+
+  /** Reads, applies and stores one page. `false`: the turn is over. */
+  async function runPage(turn: Turn): Promise<boolean> {
+    const page = await pullPage(turn)
+    if (!page) return false
+    const { result } = turn
+    const before = turn.state
+    const time = now()
+    const limitedUntil = waitOf(turn.observed, time.getTime())
+    await storePage(turn, page, time, limitedUntil)
+
+    const recovered = failuresOf(before) > 0 || turn.connection.status === 'degraded'
+    const finishedBackfill = page.done && before.phase === 'backfill'
+    if (recovered || finishedBackfill) {
+      turn.connection = await settle(turn.connection, turn.connector)
     }
+    turn.observed = undefined
+    if (limitedUntil === undefined) return !page.done
+    waits.note(turn.connection, turn.resource, limitedUntil, time.getTime())
+    result.rateLimited += 1
+    return false
+  }
 
-    const failures = failuresOf(state) + 1
-    result.errors += 1
-
-    if (isBiscuitError(error, 'NEEDS_REAUTH')) {
-      // No retry time: the resource is due as soon as a person connects again.
-      await store.setSyncState({
-        ...state,
-        lastRunAt: time.toISOString(),
-        nextRunAt: time.toISOString(),
-        error: failedText(failures, message),
-      })
-      logger.warn?.('The connection needs a new grant.', { ...event, error: message })
-      emit('error', { ...event, code, message, failures })
-      await advance(connection, 'expire')
-      return
-    }
-
-    const nextRunAt = time.getTime() + backoffMs(failures)
-    await store.setSyncState({
-      ...state,
+  /**
+   * Stores the state after a page. A crash before this reads the page again: the changes are
+   * upserts, so the mirror stays right.
+   */
+  async function storePage(
+    turn: Turn,
+    page: SyncPage,
+    time: Date,
+    limitedUntil: number | undefined,
+  ): Promise<void> {
+    const { result, state: before } = turn
+    const nextRunAt = nextRunAfter(turn.resource, page, time.getTime(), limitedUntil)
+    turn.state = {
+      ...stateAfter(turn, page),
       lastRunAt: time.toISOString(),
-      nextRunAt: new Date(nextRunAt).toISOString(),
-      error: failedText(failures, message),
-    })
+      nextRunAt: isoTime(nextRunAt),
+      records: before.records + page.changes.length,
+      ...(limitedUntil === undefined ? {} : { error: limitedText(new Date(limitedUntil)) }),
+    }
+    await store.setSyncState(turn.state)
+    result.pages += 1
+    result.changes += page.changes.length
     result.nextRunAt = nextRunAt
-    logger.warn?.('A pull failed. The worker backs off.', {
-      ...event,
-      code,
-      error: message,
-      failures,
-      nextRunAt: new Date(nextRunAt).toISOString(),
+    reportPage(turn, page, before)
+  }
+
+  /** Reads one page and applies it. `undefined` when nothing of it is in the mirror. */
+  async function pullPage(turn: Turn): Promise<SyncPage | undefined> {
+    const { resource, result } = turn
+    try {
+      const page = await resource.pull(turn.context, turn.state.cursor)
+      if (!page.done && page.cursor === undefined) {
+        throw new Error(
+          `Resource "${resource.name}" returned a page with no cursor and done: false.`,
+        )
+      }
+      if (await isLeaseLost(turn.lease)) {
+        // The pull took longer than the lease. Another worker may run now, so this page
+        // is dropped: nothing is written, and the cursor does not move.
+        logger.warn?.('A pull outlived its lease. The page is dropped.', {
+          connectionId: turn.connection.id,
+          resource: resource.name,
+        })
+        result.stillDue = true
+        return undefined
+      }
+      await biscuit.apply(turn.connection, page.changes)
+      return page
+    } catch (error) {
+      if (turn.controller.signal.aborted) result.stillDue = true
+      else await fail(turn, error)
+      return undefined
+    }
+  }
+
+  /** A lease that can renew asks the lock itself, right before the write of the page. */
+  async function isLeaseLost(lease: Lease): Promise<boolean> {
+    const kept = lease.renew ? await lease.renew() : true
+    return !kept || now().getTime() >= lease.expiresAt
+  }
+
+  /** The time of the next page or of the next poll. Not before the end of a rate limit. */
+  function nextRunAfter(
+    { pollSeconds }: SyncResource,
+    page: SyncPage,
+    time: number,
+    limitedUntil = time,
+  ): number {
+    const pollMs = Math.max(1, pollSeconds ?? limits.defaultPollSeconds) * 1000
+    return Math.max(page.done ? time + pollMs : time, limitedUntil)
+  }
+
+  function reportPage(turn: Turn, page: SyncPage, before: SyncState): void {
+    const { connection, connector, resource, state } = turn
+    const { done, changes } = page
+    emit('page', {
+      connectionId: connection.id,
+      tenant: connection.tenant,
+      connector: connector.id,
+      resource: resource.name,
+      phase: before.phase,
+      changes: changes.length,
+      records: state.records,
+      done,
     })
-    emit('error', {
-      ...event,
-      code,
-      message,
-      failures,
-      nextRunAt: new Date(nextRunAt).toISOString(),
+    logger.debug?.('A page is stored.', {
+      connectionId: connection.id,
+      resource: resource.name,
+      phase: before.phase,
+      changes: changes.length,
+      done,
     })
-    if (failures >= degradedAfter && connector) await settle(connection, connector)
   }
 
   // ── one pass ──
 
+  /** Each resource of a connection, with the time when it is due. */
+  async function tasksOf(listed: Connection, time: number): Promise<Task[]> {
+    const connector = SKIP_STATUSES.has(listed.status) ? undefined : connectorOf(listed)
+    if (!connector) return []
+    const resources = connector.sync ?? []
+    const states = await store.listSyncStates(listed.id)
+    const wanted = wantedEvent(listed.status, resources, states, degradedAfter)
+    const connection = wanted ? await advance(listed, wanted) : listed
+    const byName = new Map(states.map(state => [state.resource, state]))
+    const wait = waits.until(connection.id)
+    if (wait <= time) waits.forget(connection.id)
+    return resources.map(resource => {
+      const dueAt = parseTime(byName.get(resource.name)?.nextRunAt) ?? 0
+      return { connection, connector, resource, dueAt: wait > time ? Math.max(dueAt, wait) : dueAt }
+    })
+  }
+
   async function collect(
     only: readonly string[] | undefined,
   ): Promise<{ tasks: Task[]; nextRunAt: number | undefined }> {
+    const time = now().getTime()
+    const wanted = only && new Set(only)
     const tasks: Task[] = []
     let nextRunAt: number | undefined
-    const time = now().getTime()
-    for (const listed of await listConnections(only)) {
-      if (SKIP_STATUSES.has(listed.status)) continue
-      const connector = biscuit.connectors.get(listed.connector)
-      if (!connector) {
-        if (!unknownConnectors.has(listed.connector)) {
-          unknownConnectors.add(listed.connector)
-          logger.warn?.('A connection has a connector that this worker does not know.', {
-            connector: listed.connector,
-          })
-        }
-        continue
-      }
-      const resources = connector.sync ?? []
-      const states = await store.listSyncStates(listed.id)
-      const wanted = wantedEvent(listed.status, resources, states, degradedAfter)
-      const connection = wanted ? await advance(listed, wanted) : listed
-      const byName = new Map(states.map(state => [state.resource, state]))
-      const wait = connectionWait.get(connection.id)
-      if (wait !== undefined && wait <= time) connectionWait.delete(connection.id)
-      for (const resource of resources) {
-        let dueAt = parseTime(byName.get(resource.name)?.nextRunAt) ?? 0
-        if (wait !== undefined && wait > time) dueAt = Math.max(dueAt, wait)
-        if (dueAt > time) {
-          nextRunAt = earliest(nextRunAt, dueAt)
-          continue
-        }
-        tasks.push({ connection, connector, resource, dueAt })
+    for (const listed of await allConnections(store, options)) {
+      if (wanted && !wanted.has(listed.id)) continue
+      for (const task of await tasksOf(listed, time)) {
+        if (task.dueAt > time) nextRunAt = earliest(nextRunAt, task.dueAt)
+        else tasks.push(task)
       }
     }
     return { tasks, nextRunAt }
@@ -847,62 +1324,18 @@ export function createWorker(biscuit: Biscuit, options: WorkerOptions = {}): Wor
     only: readonly string[] | undefined,
     deadline: number | undefined,
   ): Promise<PassResult> {
-    const collected = await collect(only)
-    const queue = fairOrder(collected.tasks, rotation)
+    const { tasks, nextRunAt } = await collect(only)
+    const queue = fairOrder(tasks, rotation)
     rotation += 1
-    const result: PassResult = {
-      runs: 0,
-      pages: 0,
-      changes: 0,
-      errors: 0,
-      rateLimited: 0,
-      skipped: 0,
-      due: 0,
-      ...(collected.nextRunAt === undefined ? {} : { nextRunAt: collected.nextRunAt }),
-    }
-    const inFlight = new Set<Promise<void>>()
-    const busy = new Map<string, number>()
-    const halted = (): boolean =>
-      stopping || (deadline !== undefined && now().getTime() >= deadline)
-
-    for (;;) {
-      if (!halted() && inFlight.size < concurrency) {
-        const index = queue.findIndex(
-          task =>
-            (busy.get(task.connection.id) ?? 0) < perConnection &&
-            (connectionWait.get(task.connection.id) ?? 0) <= now().getTime(),
-        )
-        const task = index < 0 ? undefined : queue.splice(index, 1)[0]
-        if (task) {
-          const id = task.connection.id
-          busy.set(id, (busy.get(id) ?? 0) + 1)
-          const run: Promise<void> = runSlice(task, deadline)
-            .then(slice => {
-              if (slice.ran) result.runs += 1
-              else result.skipped += 1
-              result.pages += slice.pages
-              result.changes += slice.changes
-              result.errors += slice.errors
-              result.rateLimited += slice.rateLimited
-              if (slice.stillDue) result.due += 1
-              else if (slice.nextRunAt !== undefined) {
-                result.nextRunAt = earliest(result.nextRunAt, slice.nextRunAt)
-              }
-            })
-            .finally(() => {
-              busy.set(id, (busy.get(id) ?? 1) - 1)
-              inFlight.delete(run)
-            })
-          inFlight.add(run)
-          continue
-        }
-      }
-      if (inFlight.size === 0) break
-      await Promise.race(inFlight)
-    }
+    const result: PassResult = { ...emptyCounts(), due: 0, ...defined({ nextRunAt }) }
+    await runQueue(queue, limits, {
+      canStart: () => !stopping && !isPast(deadline),
+      isWaiting: ({ connection }) => waits.until(connection.id) > now().getTime(),
+      run: async task => addSlice(result, await runSlice(task, deadline)),
+    })
     // What is left: the budget or `stop()` cut it off, or its connection waits for a rate limit.
     for (const task of queue) {
-      const wait = connectionWait.get(task.connection.id) ?? 0
+      const wait = waits.until(task.connection.id)
       if (wait > now().getTime()) result.nextRunAt = earliest(result.nextRunAt, wait)
       else result.due += 1
     }
@@ -916,44 +1349,21 @@ export function createWorker(biscuit: Biscuit, options: WorkerOptions = {}): Wor
     return promise
   }
 
+  const deadlineOf = ({ budgetMs }: RunOnceOptions): number | undefined =>
+    budgetMs === undefined ? undefined : now().getTime() + Math.max(0, budgetMs)
+
   async function runOnce(request: RunOnceOptions = {}): Promise<RunSummary> {
-    const deadline =
-      request.budgetMs === undefined ? undefined : now().getTime() + Math.max(0, request.budgetMs)
-    const total = {
-      passes: 0,
-      runs: 0,
-      pages: 0,
-      changes: 0,
-      errors: 0,
-      rateLimited: 0,
-      skipped: 0,
-    }
+    const { connectionIds } = request
+    const deadline = deadlineOf(request)
+    const total = { passes: 0, ...emptyCounts() }
     let last: PassResult
-    for (;;) {
-      last = await pass(request.connectionIds, deadline)
+    do {
+      last = await pass(connectionIds, deadline)
       total.passes += 1
-      total.runs += last.runs
-      total.pages += last.pages
-      total.changes += last.changes
-      total.errors += last.errors
-      total.rateLimited += last.rateLimited
-      total.skipped += last.skipped
-      const again =
-        deadline !== undefined &&
-        !stopping &&
-        last.due > 0 &&
-        last.pages > 0 &&
-        now().getTime() < deadline
-      if (!again) break
-    }
-    return {
-      ...total,
-      due: last.due,
-      budgetExhausted: deadline !== undefined && last.due > 0 && now().getTime() >= deadline,
-      ...(last.nextRunAt === undefined
-        ? {}
-        : { nextRunAt: new Date(last.nextRunAt).toISOString() }),
-    }
+      addCounts(total, last)
+    } while (deadline !== undefined && !stopping && isOpen(last) && !isPast(deadline))
+    const { due } = last
+    return { ...total, due, budgetExhausted: due > 0 && isPast(deadline), ...nextRun(last) }
   }
 
   async function runLoop(): Promise<void> {
@@ -967,183 +1377,42 @@ export function createWorker(biscuit: Biscuit, options: WorkerOptions = {}): Wor
         continue
       }
       if (stopping) break
-      const time = now().getTime()
-      let wait: number
-      if (result.due > 0 && result.pages > 0) {
-        // An open backfill: go on at once, but let other work of the process run.
-        wait = 0
-      } else if (result.due > 0) {
-        wait = retryMs
-      } else {
-        const untilNext = result.nextRunAt === undefined ? idleMs : result.nextRunAt - time
-        wait = Math.min(idleMs, Math.max(1, untilNext))
-        if (result.runs === 0) {
-          emit('idle', {
-            ...(result.nextRunAt === undefined
-              ? {}
-              : { nextRunAt: new Date(result.nextRunAt).toISOString() }),
-          })
-        }
-      }
+      const wait = waitAfter(result)
+      if (result.due === 0 && result.runs === 0) emit('idle', nextRun(result))
       await sleep(wait, wake.signal)
     }
   }
 
-  // ── status ──
-
-  async function findConnection(
-    connectionId: string,
-    tenant: string | undefined,
-  ): Promise<Connection> {
-    if (tenant !== undefined) {
-      const found = await store.getConnection(tenant, connectionId)
-      if (found) return found
-    } else if (options.connections) {
-      const found = (await options.connections()).find(connection => connection.id === connectionId)
-      if (found) return (await store.getConnection(found.tenant, found.id)) ?? found
-    } else if (options.tenants !== undefined) {
-      for (const candidate of await resolveTenants()) {
-        const found = await store.getConnection(candidate, connectionId)
-        if (found) return found
-      }
-    } else {
-      const found = (await syncableConnections())?.find(
-        connection => connection.id === connectionId,
-      )
-      if (found) return found
-    }
-    throw new BiscuitError('NOT_FOUND', `Connection ${connectionId} was not found.`)
-  }
-
-  async function status(
-    connectionId: string,
-    request: { tenant?: string } = {},
-  ): Promise<ConnectionSyncStatus> {
-    const connection = await findConnection(connectionId, request.tenant)
-    const connector = biscuit.connectors.get(connection.connector)
-    const resources = connector?.sync ?? []
-    const states = new Map(
-      (await store.listSyncStates(connection.id)).map(state => [state.resource, state]),
-    )
-    const time = now().getTime()
-    const stopped = connection.status === 'needs-reauth' || connection.status === 'removed'
-
-    const list: ResourceSyncStatus[] = resources.map(resource => {
-      const state = states.get(resource.name)
-      const issue = readIssue(state?.error)
-      const phase = state?.phase ?? 'backfill'
-      const limited = issue.kind === 'rate-limited' ? parseTime(issue.until) : undefined
-      const waiting = limited !== undefined && limited > time
-      let activity: ResourceActivity = phase === 'poll' ? 'polling' : 'backfill'
-      if (!state) activity = 'not-started'
-      if (issue.kind === 'failed') activity = 'failing'
-      if (waiting) activity = 'rate-limited'
-      if (stopped) activity = 'stopped'
-      return {
-        resource: resource.name,
-        types: resource.types,
-        phase,
-        activity,
-        running: running.has(keyOf(connection.id, resource.name)),
-        records: state?.records ?? 0,
-        pollSeconds: resource.pollSeconds ?? defaultPollSeconds,
-        ...(state?.lastRunAt === undefined ? {} : { lastRunAt: state.lastRunAt }),
-        ...(state?.nextRunAt === undefined ? {} : { nextRunAt: state.nextRunAt }),
-        ...(issue.kind === 'failed' ? { error: issue.message } : {}),
-        failures: issue.kind === 'failed' ? issue.failures : 0,
-        ...(waiting && limited !== undefined
-          ? { rateLimitedUntil: new Date(limited).toISOString(), rateLimitWaitMs: limited - time }
-          : {}),
-      }
-    })
-
-    return {
-      connectionId: connection.id,
-      tenant: connection.tenant,
-      connector: connection.connector,
-      status: connection.status,
-      resources: list,
-      backfill: await progressOf(connection, resources, list),
-    }
-  }
-
-  async function progressOf(
-    connection: Connection,
-    resources: readonly SyncResource[],
-    list: readonly ResourceSyncStatus[],
-  ): Promise<BackfillProgress> {
-    const resourcesTotal = list.length
-    const resourcesDone = list.filter(item => item.phase === 'poll').length
-    const records = list.reduce((sum, item) => sum + item.records, 0)
-    const counts = { resourcesDone, resourcesTotal, records }
-    if (resourcesTotal === 0) {
-      return { ...counts, percent: 100, known: true, note: 'This connector has nothing to sync.' }
-    }
-    if (resourcesDone === resourcesTotal) {
-      return { ...counts, percent: 100, known: true, note: 'The backfill is complete.' }
-    }
-    const unknown: BackfillProgress = {
-      ...counts,
-      known: false,
-      note:
-        `The backfill finished ${resourcesDone} of ${resourcesTotal} resources and read ` +
-        `${records} records. The service gives no total, so the percent is not known.`,
-    }
-    if (!options.estimateTotal) return unknown
-    let total = 0
-    let read = 0
-    for (const [index, resource] of resources.entries()) {
-      const item = list[index]
-      if (!item) return unknown
-      if (item.phase === 'poll') {
-        // A finished resource counts in full.
-        total += item.records
-        read += item.records
-        continue
-      }
-      const estimate = await options.estimateTotal(connection, resource)
-      if (!isNumber(estimate) || !Number.isFinite(estimate) || estimate <= 0) return unknown
-      total += Math.max(estimate, item.records)
-      read += item.records
-    }
-    // 100 is for a complete backfill only.
-    const percent = total === 0 ? 0 : Math.min(99, Math.floor((read / total) * 100))
-    return {
-      ...counts,
-      total,
-      percent,
-      known: true,
-      note: `The backfill read ${read} of about ${total} records. The total is an estimate of the host app.`,
-    }
+  /** The time that the loop waits after a pass. */
+  function waitAfter(result: PassResult): number {
+    // An open backfill: go on at once, but let other work of the process run.
+    if (isOpen(result)) return 0
+    if (result.due > 0) return retryMs
+    const { nextRunAt } = result
+    const untilNext = nextRunAt === undefined ? idleMs : nextRunAt - now().getTime()
+    return Math.min(idleMs, Math.max(1, untilNext))
   }
 
   // ── public ──
 
-  return {
-    start() {
-      if (loop) return
-      stopping = false
-      wake = new AbortController()
-      loop = runLoop().finally(() => {
-        loop = undefined
-      })
-    },
-    async stop(request = {}) {
-      stopping = true
-      wake.abort()
-      if (request.abort) for (const controller of controllers) controller.abort()
-      await Promise.allSettled([...(loop ? [loop] : []), ...activeRuns])
-      stopping = false
-    },
-    runOnce(request) {
-      return track(runOnce(request))
-    },
-    status,
-    on(event, listener) {
-      let set = listeners.get(event)
-      if (!set) listeners.set(event, (set = new Set()))
-      set.add(listener as (payload: never) => void)
-      return () => void set.delete(listener as (payload: never) => void)
-    },
+  const status = createStatus(biscuit, options, { now, running })
+
+  function start(): void {
+    if (loop) return
+    stopping = false
+    wake = new AbortController()
+    loop = runLoop().finally(() => {
+      loop = undefined
+    })
   }
+
+  async function stop(request: StopOptions = {}): Promise<void> {
+    stopping = true
+    wake.abort()
+    if (request.abort) for (const controller of controllers) controller.abort()
+    await Promise.allSettled([...(loop ? [loop] : []), ...activeRuns])
+    stopping = false
+  }
+
+  return { start, stop, runOnce: request => track(runOnce(request)), status, on }
 }
