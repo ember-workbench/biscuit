@@ -11,29 +11,42 @@ function fail(message: string): never {
   throw new BiscuitError('CONFIG', message)
 }
 
-function checkAction(action: Action): void {
-  if (!isPlainObject(action)) fail('An action must be an object.')
-  const { name } = action
+/** Checks the name of an action, and the connector in it. */
+function checkName({ name, connector }: Action): void {
   if (!isString(name) || !ACTION_NAME.test(name)) {
     fail(`Invalid action name ${JSON.stringify(name)}. Use <connector>.<group>.<verb>.`)
   }
-  if (!isString(action.connector) || !CONNECTOR_ID.test(action.connector)) {
-    fail(`Action ${name}: invalid connector id ${JSON.stringify(action.connector)}.`)
+  if (!isString(connector) || !CONNECTOR_ID.test(connector)) {
+    fail(`Action ${name}: invalid connector id ${JSON.stringify(connector)}.`)
   }
-  if (!name.startsWith(`${action.connector}.`)) {
-    fail(`Action ${name}: the name must start with "${action.connector}.".`)
+  if (!name.startsWith(`${connector}.`)) {
+    fail(`Action ${name}: the name must start with "${connector}.".`)
   }
+}
+
+function checkTexts({ name, title, description }: Action): void {
+  if (!isString(title) || title === '') fail(`Action ${name}: title is missing.`)
+  if (!isString(description)) fail(`Action ${name}: description is missing.`)
+}
+
+/** `true` for no list, and for a list of known kinds. */
+function areKinds(identities: Action['identities']): boolean {
+  if (identities === undefined) return true
+  return isArray(identities) && !identities.some(kind => !KINDS.has(kind))
+}
+
+function checkAction(action: Action): void {
+  if (!isPlainObject(action)) fail('An action must be an object.')
+  checkName(action)
+  const { name } = action
   if (!RISKS.has(action.risk)) {
     fail(`Action ${name}: risk must be read, write, destructive or public.`)
   }
-  if (!isString(action.title) || action.title === '') fail(`Action ${name}: title is missing.`)
-  if (!isString(action.description)) fail(`Action ${name}: description is missing.`)
+  checkTexts(action)
   if (!isPlainObject(action.input)) fail(`Action ${name}: input must be a JSON Schema object.`)
   if (!isFunction(action.run)) fail(`Action ${name}: run must be a function.`)
-  if (action.identities !== undefined) {
-    if (!isArray(action.identities) || action.identities.some(kind => !KINDS.has(kind))) {
-      fail(`Action ${name}: identities must hold "user" or "install".`)
-    }
+  if (!areKinds(action.identities)) {
+    fail(`Action ${name}: identities must hold "user" or "install".`)
   }
 }
 
@@ -51,9 +64,8 @@ function unique(names: readonly string[], what: string, connector: string): void
   }
 }
 
-/** Checks a connector and its actions and freezes them. Throws `BiscuitError('CONFIG')`. */
-export function defineConnector(connector: Connector): Connector {
-  if (!isPlainObject(connector)) fail('A connector must be an object.')
+/** Checks the id, the name and the URL. */
+function checkHead(connector: Connector): void {
   const { id } = connector
   if (!isString(id) || !CONNECTOR_ID.test(id)) {
     fail(`Invalid connector id ${JSON.stringify(id)}. Use lower case letters, digits, "-" or "_".`)
@@ -62,41 +74,51 @@ export function defineConnector(connector: Connector): Connector {
   if (!isString(connector.baseUrl) && !isFunction(connector.baseUrl)) {
     fail(`Connector ${id}: baseUrl must be a string or a function.`)
   }
-  if (!isArray(connector.auth)) fail(`Connector ${id}: auth must be an array.`)
-  for (const spec of connector.auth) {
+}
+
+/** Checks the lists of a connector, and each auth. */
+function checkLists({ id, auth, actions, types }: Connector): void {
+  if (!isArray(auth)) fail(`Connector ${id}: auth must be an array.`)
+  for (const spec of auth) {
     if (!['oauth2', 'token', 'custom'].includes(spec.type) || !KINDS.has(spec.kind)) {
       fail(`Connector ${id}: an auth spec has an invalid type or kind.`)
     }
   }
-  if (!isArray(connector.actions)) fail(`Connector ${id}: actions must be an array.`)
-  if (!isArray(connector.types)) fail(`Connector ${id}: types must be an array.`)
+  if (!isArray(actions)) fail(`Connector ${id}: actions must be an array.`)
+  if (!isArray(types)) fail(`Connector ${id}: types must be an array.`)
+}
 
-  const actions = connector.actions.map(action => {
+/** Checks each action and freezes it. */
+function definedActions({ id, actions }: Connector): Action[] {
+  return actions.map(action => {
     const defined = defineAction(action)
     if (defined.connector !== id) {
       fail(`Action ${defined.name} belongs to connector "${defined.connector}", not "${id}".`)
     }
     return defined
   })
-  unique(
-    actions.map(action => action.name),
-    'action',
-    id,
-  )
-  unique(
-    connector.types.map(type => type.name),
-    'type',
-    id,
-  )
-  unique(
-    (connector.sync ?? []).map(resource => resource.name),
-    'sync resource',
-    id,
-  )
-  for (const reference of connector.references ?? []) {
+}
+
+function checkReferences({ id, references }: Connector): void {
+  for (const reference of references ?? []) {
     if (!(reference.pattern instanceof RegExp) || !reference.pattern.global) {
       fail(`Connector ${id}: each reference pattern needs the "g" flag.`)
     }
   }
+}
+
+const nameOf = ({ name }: { readonly name: string }): string => name
+
+/** Checks a connector and its actions and freezes them. Throws `BiscuitError('CONFIG')`. */
+export function defineConnector(connector: Connector): Connector {
+  if (!isPlainObject(connector)) fail('A connector must be an object.')
+  checkHead(connector)
+  checkLists(connector)
+  const { id } = connector
+  const actions = definedActions(connector)
+  unique(actions.map(nameOf), 'action', id)
+  unique(connector.types.map(nameOf), 'type', id)
+  unique((connector.sync ?? []).map(nameOf), 'sync resource', id)
+  checkReferences(connector)
   return Object.freeze({ ...connector, actions: Object.freeze(actions) })
 }

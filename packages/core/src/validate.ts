@@ -51,6 +51,28 @@ export function schemaIssues(schema: JsonSchema, value: unknown): InputIssue[] {
   return issuesOf(schema, value, 'The schema')
 }
 
+type Unit = ReturnType<Validator['validate']>['errors'][number]
+
+const pathOf = ({ instanceLocation }: Unit): string => instanceLocation.replace(/^#/, '')
+
+/** Each issue one time. A keyword that only repeats the error of a child gives none. */
+function distinctIssues(errors: readonly Unit[]): InputIssue[] {
+  const seen = new Set<string>()
+  const issues: InputIssue[] = []
+  for (const unit of errors) {
+    if (WRAPPERS.has(unit.keyword)) continue
+    const path = pathOf(unit)
+    const key = `${path}\n${unit.keyword}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    issues.push({
+      path,
+      message: unit.keyword === 'false' ? 'This value is not allowed here.' : unit.error,
+    })
+  }
+  return issues
+}
+
 function issuesOf(schema: JsonSchema, input: unknown, label: string): InputIssue[] {
   let result
   try {
@@ -60,28 +82,11 @@ function issuesOf(schema: JsonSchema, input: unknown, label: string): InputIssue
     throw new BiscuitError('CONFIG', `${label} cannot be used.`)
   }
   if (result.valid) return []
-  const seen = new Set<string>()
-  const issues: InputIssue[] = []
-  for (const unit of result.errors) {
-    // These keywords only repeat the error of a child.
-    if (WRAPPERS.has(unit.keyword)) continue
-    const path = unit.instanceLocation.replace(/^#/, '')
-    const key = `${path}\n${unit.keyword}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    issues.push({
-      path,
-      message: unit.keyword === 'false' ? 'This value is not allowed here.' : unit.error,
-    })
-  }
-  if (issues.length === 0) {
-    const first = result.errors[0]
-    issues.push({
-      path: first?.instanceLocation.replace(/^#/, '') ?? '',
-      message: first?.error ?? 'The input is invalid.',
-    })
-  }
-  return issues
+  const issues = distinctIssues(result.errors)
+  if (issues.length > 0) return issues
+  const [first] = result.errors
+  if (!first) return [{ path: '', message: 'The input is invalid.' }]
+  return [{ path: pathOf(first), message: first.error }]
 }
 
 /** Throws `BiscuitError('INVALID_INPUT')` with the paths when the input does not match. */

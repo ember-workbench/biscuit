@@ -64,47 +64,58 @@ function toFormData(op: RestOperation, body: unknown): FormData {
   return form
 }
 
+/** The input values by the place where they go. */
+interface Places {
+  readonly query: Record<string, unknown>
+  readonly headers: Record<string, string>
+  readonly body: Record<string, unknown>
+}
+
+function placeOf(op: RestOperation, key: string): string {
+  if (key === op.bodyKey) return 'body'
+  return (Object.hasOwn(op.params, key) ? op.params[key] : undefined) ?? 'body'
+}
+
+function placesOf(
+  op: RestOperation,
+  input: Record<string, unknown>,
+  pathKeys: ReadonlySet<string>,
+): Places {
+  const places: Places = { query: {}, headers: {}, body: {} }
+  for (const [key, value] of Object.entries(input)) {
+    if (pathKeys.has(key) || value === undefined) continue
+    const place = placeOf(op, key)
+    if (place === 'query') places.query[key] = value
+    else if (place === 'header') places.headers[key] = String(value)
+    else if (place === 'body') places.body[key] = value
+    // A `path` key that the template does not use is dropped.
+  }
+  return places
+}
+
+/** The body in the encoding of the operation. */
+function encoded(op: RestOperation, body: unknown): Pick<HttpRequest, 'json' | 'form' | 'body'> {
+  const encoding = op.encoding ?? 'json'
+  if (encoding === 'json') return { json: body }
+  if (encoding !== 'form') return { body: toFormData(op, body) }
+  if (!isPlainObject(body)) {
+    throw new BiscuitError('INVALID_INPUT', `${op.name}: a form body must be an object.`)
+  }
+  return { form: body }
+}
+
 /** Builds the HTTP request of a REST operation from its input. */
 export function restRequest(op: RestOperation, rawInput: unknown): HttpRequest {
   const input = inputObject(op.name, rawInput)
-  const query: Record<string, unknown> = {}
-  const headers: Record<string, string> = {}
-  const bodyFields: Record<string, unknown> = {}
   const pathKeys = new Set<string>()
-
   const url = op.path.replace(/\{([^{}]+)\}/g, (_match, key: string) => {
     pathKeys.add(key)
     return pathValue(op, key, input[key])
   })
-
-  for (const [key, value] of Object.entries(input)) {
-    if (pathKeys.has(key) || value === undefined) continue
-    const place = key === op.bodyKey ? 'body' : (op.params[key] ?? 'body')
-    if (place === 'query') query[key] = value
-    else if (place === 'header') headers[key] = String(value)
-    else if (place === 'body') bodyFields[key] = value
-    // A `path` key that the template does not use is dropped.
-  }
-
-  const hasBody = op.bodyKey ? input[op.bodyKey] !== undefined : Object.keys(bodyFields).length > 0
-  const body: unknown = op.bodyKey ? input[op.bodyKey] : bodyFields
-  const request: {
-    -readonly [K in keyof HttpRequest]: HttpRequest[K]
-  } = { method: op.method, url, query, headers }
-  if (hasBody) {
-    const encoding = op.encoding ?? 'json'
-    if (encoding === 'json') {
-      request.json = body
-    } else if (encoding === 'form') {
-      if (!isPlainObject(body)) {
-        throw new BiscuitError('INVALID_INPUT', `${op.name}: a form body must be an object.`)
-      }
-      request.form = body
-    } else {
-      request.body = toFormData(op, body)
-    }
-  }
-  return request
+  const { query, headers, body: fields } = placesOf(op, input, pathKeys)
+  const hasBody = op.bodyKey ? input[op.bodyKey] !== undefined : Object.keys(fields).length > 0
+  const body: unknown = op.bodyKey ? input[op.bodyKey] : fields
+  return { method: op.method, url, query, headers, ...(hasBody ? encoded(op, body) : {}) }
 }
 
 /** Turns a REST data action into an action that runs. */
@@ -196,6 +207,101 @@ function nextLink(header: string | null): string | undefined {
   return undefined
 }
 
+/** An action to read page by page, with its context and its first input. */
+interface Pages<O> {
+  readonly action: Action<never, O>
+  readonly context: ActionContext
+  readonly input: Record<string, unknown>
+  readonly maxPages: number
+}
+
+type Paged<O> = AsyncGenerator<O, void, undefined>
+type Run<O> = (context: ActionContext, input: unknown) => Promise<O>
+
+/** Follows the `next` URL of the `link` header. */
+async function* linkPages<O>({ action, context, input, maxPages }: Pages<O>): Paged<O> {
+  const meta = action as ActionMeta as Partial<RestOperation>
+  if (meta.kind !== 'rest' || !meta.path) {
+    throw new BiscuitError('CONFIG', `${action.name}: link-header paging needs a REST operation.`)
+  }
+  let request: HttpRequest | undefined = restRequest(meta as RestOperation, input)
+  const seen = new Set<string>()
+  let pages = 0
+  while (request && pages < maxPages) {
+    const response = await context.http.request<O>({ ...request, signal: context.signal })
+    pages += 1
+    yield response.data
+    const next = nextLink(response.headers.get('link'))
+    if (!next || seen.has(next)) return
+    seen.add(next)
+    // The next URL holds the whole query. Only the headers of the first request go with it.
+    request = { method: request.method, url: next, headers: request.headers }
+  }
+}
+
+/** `true` when a page with these items has no page after it. */
+function isLastPage(items: unknown[] | undefined, size: number): boolean {
+  if (!items || items.length === 0) return true
+  return Number.isFinite(size) && items.length < size
+}
+
+/** The number of the page that the caller asks for. Else 1. */
+function firstPage(asked: unknown): number {
+  const page = Number(asked ?? 1)
+  return Number.isFinite(page) ? page : 1
+}
+
+/** Counts the pages, until one has no items or fewer than the size. */
+async function* numberedPages<O>(
+  { action, context, input, maxPages }: Pages<O>,
+  spec: Extract<Pagination, { style: 'page' }>,
+): Paged<O> {
+  const run = action.run as Run<O>
+  let current = input
+  let page = firstPage(current[spec.pageParam])
+  const size = spec.sizeParam ? Number(current[spec.sizeParam]) : Number.NaN
+  let pages = 0
+  while (pages < maxPages) {
+    current = { ...current, [spec.pageParam]: page }
+    const output = await run(context, current)
+    pages += 1
+    const items = itemsOf(output)
+    if (items?.length === 0 && pages > 1) return
+    yield output
+    if (isLastPage(items, size)) return
+    page += 1
+  }
+}
+
+/** The cursor of the next page, or `undefined` after the last page. */
+function nextCursor(output: unknown, spec: Extract<Pagination, { style: 'cursor' }>): unknown {
+  if (spec.hasMorePath && getPath(output, spec.hasMorePath) !== true) return undefined
+  const next = getPath(output, spec.nextPath)
+  return next === '' ? undefined : next
+}
+
+/** Sends the cursor of each page with the call for the next one. */
+async function* cursorPages<O>(
+  { action, context, input, maxPages }: Pages<O>,
+  spec: Extract<Pagination, { style: 'cursor' }>,
+): Paged<O> {
+  const run = action.run as Run<O>
+  let current = input
+  const seen = new Set<string>()
+  let pages = 0
+  while (pages < maxPages) {
+    const output = await run(context, current)
+    pages += 1
+    yield output
+    const next = nextCursor(output, spec)
+    if (isNullOrUndefined(next)) return
+    const key = String(next)
+    if (seen.has(key)) return
+    seen.add(key)
+    current = { ...current, [spec.cursorParam]: next }
+  }
+}
+
 /**
  * Runs an action page by page and yields the output of each page. It follows the `pagination`
  * of the action. An action with no `pagination` yields one page.
@@ -207,66 +313,21 @@ export async function* paginate<O = unknown>(
   input?: Readonly<Record<string, unknown>>,
   options: PaginateOptions = {},
 ): AsyncGenerator<O, void, undefined> {
-  const run = action.run as (context: ActionContext, input: unknown) => Promise<O>
-  const maxPages = options.maxPages ?? Number.POSITIVE_INFINITY
   const spec = action.pagination
-  let current: Record<string, unknown> = { ...input }
-  let pages = 0
-
+  const pages: Pages<O> = {
+    action,
+    context,
+    input: { ...input },
+    maxPages: options.maxPages ?? Number.POSITIVE_INFINITY,
+  }
   if (!spec) {
-    yield await run(context, current)
-    return
-  }
-
-  if (spec.style === 'link-header') {
-    const meta = action as ActionMeta as Partial<RestOperation>
-    if (meta.kind !== 'rest' || !meta.path) {
-      throw new BiscuitError('CONFIG', `${action.name}: link-header paging needs a REST operation.`)
-    }
-    let request: HttpRequest | undefined = restRequest(meta as RestOperation, current)
-    const seen = new Set<string>()
-    while (request && pages < maxPages) {
-      const response = await context.http.request<O>({ ...request, signal: context.signal })
-      pages += 1
-      yield response.data
-      const next = nextLink(response.headers.get('link'))
-      if (!next || seen.has(next)) return
-      seen.add(next)
-      // The next URL holds the whole query. Only the headers of the first request go with it.
-      request = { method: request.method, url: next, headers: request.headers }
-    }
-    return
-  }
-
-  if (spec.style === 'page') {
-    let page = Number(current[spec.pageParam] ?? 1)
-    if (!Number.isFinite(page)) page = 1
-    const size = spec.sizeParam ? Number(current[spec.sizeParam]) : Number.NaN
-    while (pages < maxPages) {
-      current = { ...current, [spec.pageParam]: page }
-      const output = await run(context, current)
-      pages += 1
-      const items = itemsOf(output)
-      if (items?.length === 0 && pages > 1) return
-      yield output
-      if (!items || items.length === 0) return
-      if (Number.isFinite(size) && items.length < size) return
-      page += 1
-    }
-    return
-  }
-
-  const seen = new Set<string>()
-  while (pages < maxPages) {
-    const output = await run(context, current)
-    pages += 1
-    yield output
-    if (spec.hasMorePath && getPath(output, spec.hasMorePath) !== true) return
-    const next = getPath(output, spec.nextPath)
-    if (isNullOrUndefined(next) || next === '') return
-    const key = String(next)
-    if (seen.has(key)) return
-    seen.add(key)
-    current = { ...current, [spec.cursorParam]: next }
+    const run = action.run as Run<O>
+    yield await run(context, pages.input)
+  } else if (spec.style === 'link-header') {
+    yield* linkPages(pages)
+  } else if (spec.style === 'page') {
+    yield* numberedPages(pages, spec)
+  } else {
+    yield* cursorPages(pages, spec)
   }
 }

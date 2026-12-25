@@ -1,13 +1,7 @@
-import {
-  isArray,
-  isFunction,
-  isNullOrUndefined,
-  isNumber,
-  isPlainObject,
-  isString,
-} from '@sindresorhus/is'
+import { answerOf, failureOf, isSuccess, untilMs, type Answer } from './answer.js'
 import { BiscuitError } from './errors.js'
-import { redact, secretValues } from './util.js'
+import { callOf, type Call } from './request.js'
+import { secretValues } from './util.js'
 import type {
   Authorize,
   Connection,
@@ -17,7 +11,6 @@ import type {
   HttpRequest,
   HttpResponse,
   RateLimit,
-  ResponseClass,
 } from './types.js'
 
 export interface HttpClientOptions {
@@ -66,81 +59,107 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
-function appendQuery(url: URL, query: Readonly<Record<string, unknown>> | undefined): void {
-  for (const [key, value] of Object.entries(query ?? {})) {
-    if (isNullOrUndefined(value)) continue
-    if (isArray(value)) {
-      for (const item of value) {
-        if (!isNullOrUndefined(item)) url.searchParams.append(key, scalar(item))
-      }
-    } else {
-      url.searchParams.append(key, scalar(value))
-    }
+/** The options with their defaults. */
+interface Client {
+  readonly options: HttpClientOptions
+  readonly fetch: typeof fetch
+  readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>
+  readonly maxRetries: number
+  readonly maxDelayMs: number
+  readonly baseDelayMs: number
+  readonly now: () => Date
+  readonly authorize: Authorize
+}
+
+function clientOf(options: HttpClientOptions): Client {
+  return {
+    options,
+    fetch: options.fetch ?? globalThis.fetch,
+    sleep: options.sleep ?? defaultSleep,
+    maxRetries: Math.max(0, options.maxRetries ?? 3),
+    maxDelayMs: options.maxDelayMs ?? 30_000,
+    baseDelayMs: options.baseDelayMs ?? 500,
+    now: options.now ?? (() => new Date()),
+    authorize: options.connector.authorize ?? bearer,
   }
 }
 
-function scalar(value: unknown): string {
-  return isString(value)
-    ? value
-    : isPlainObject(value) || isArray(value)
-      ? JSON.stringify(value)
-      : String(value)
+function canRetry({ maxRetries }: Client, { canResend }: Call, retries: number): boolean {
+  return canResend && retries < maxRetries
 }
 
-function resolveUrl(base: string, url: string): URL {
+/** Sends the request. `undefined`: there was no response, the wait is over, and it can try again. */
+async function send(
+  client: Client,
+  call: Call,
+  credentials: Credentials,
+  retries: number,
+): Promise<{ response: Response } | undefined> {
+  const { fetch: doFetch, authorize, sleep, baseDelayMs, maxDelayMs, options } = client
+  const { method, body, signal } = call
+  const url = new URL(call.target)
+  const headers = new Headers(call.headers)
+  if (call.withAuth) authorize({ url, headers }, credentials, options.connection)
   try {
-    if (/^https?:\/\//i.test(url)) return new URL(url)
-    if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith('//')) {
-      throw new BiscuitError('INVALID_INPUT', 'A request URL must be http, https or relative.')
-    }
-    return new URL(`${base.replace(/\/+$/, '')}/${url.replace(/^\/+/, '')}`)
+    return { response: await doFetch(url, { method, headers, body, signal }) }
   } catch (error) {
-    if (error instanceof BiscuitError) throw error
-    throw new BiscuitError('CONFIG', 'The request URL or the base URL of the connector is invalid.')
-  }
-}
-
-/** The wait that a `Retry-After` header asks for, in ms. */
-function retryAfterMs(headers: Headers, now: Date): number | undefined {
-  const value = headers.get('retry-after')
-  if (!value) return undefined
-  const seconds = Number(value)
-  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000)
-  const date = Date.parse(value)
-  return Number.isNaN(date) ? undefined : Math.max(0, date - now.getTime())
-}
-
-async function parseBody(response: Response, method: string): Promise<unknown> {
-  if (method === 'HEAD' || response.status === 204 || response.status === 304) return undefined
-  const type = (response.headers.get('content-type') ?? '').toLowerCase()
-  const textual =
-    type === '' ||
-    type.startsWith('text/') ||
-    type.includes('json') ||
-    type.includes('xml') ||
-    type.includes('x-www-form-urlencoded')
-  if (!textual) return response.arrayBuffer()
-  const text = await response.text()
-  if (text === '') return undefined
-  if (type.includes('json')) {
-    try {
-      return JSON.parse(text) as unknown
-    } catch {
-      return text
+    if (signal?.aborted) throw error
+    if (IDEMPOTENT.has(method) && canRetry(client, call, retries)) {
+      await sleep(Math.min(baseDelayMs * 2 ** retries, maxDelayMs), signal)
+      return undefined
     }
+    // The cause can hold the URL with a key in the query, so it is not attached.
+    throw new BiscuitError('UPSTREAM', `${call.label} failed: no response from the service.`)
   }
-  return text
 }
 
-function excerptOf(data: unknown, secrets: readonly string[]): string | undefined {
-  if (isNullOrUndefined(data) || data instanceof ArrayBuffer) return undefined
-  let text: string
-  try {
-    text = isString(data) ? data : JSON.stringify(data)
-  } catch {
-    return undefined
-  }
-  return redact(text, secrets, 500)
+/** Frees the connection of a response that nobody reads. */
+async function discard(response: Response): Promise<void> {
+  await response.body?.cancel().catch(() => undefined)
+}
+
+/** New credentials after a refused request, one time for each request. */
+async function newCredentials(
+  { options }: Client,
+  { withAuth, canResend, label }: Call,
+  response: Response,
+  refreshed: boolean,
+): Promise<Credentials> {
+  await discard(response)
+  if (withAuth && !refreshed && canResend) return options.credentials({ refresh: true })
+  const { status } = response
+  throw new BiscuitError(
+    'NEEDS_REAUTH',
+    `${label} returned ${status}. The connection needs a new grant.`,
+    { status, details: { connectionId: options.connection.id } },
+  )
+}
+
+/** `true` for a rate limit, and for a 5xx when the request can run two times. */
+function isRetryable({ limited, verdict, response: { status } }: Answer, method: string): boolean {
+  return limited || (!verdict && status >= 500 && status < 600 && IDEMPOTENT.has(method))
+}
+
+/** The wait that the service asks for, or the time to the reset of its rate limit. */
+function statedWait({ wait, limited, rateLimit }: Answer, now: () => Date): number | undefined {
+  if (wait !== undefined || !limited) return wait
+  return rateLimit?.resetAt ? untilMs(rateLimit.resetAt, now) : undefined
+}
+
+/** Waits for the next try. `false`: there is no next try, or the wait is too long. */
+async function waitForRetry(
+  client: Client,
+  call: Call,
+  answer: Answer,
+  retries: number,
+): Promise<boolean> {
+  if (!isRetryable(answer, call.method) || !canRetry(client, call, retries)) return false
+  const { sleep, baseDelayMs, maxDelayMs, now } = client
+  const wait = statedWait(answer, now) ?? baseDelayMs * 2 ** retries
+  if (!(wait <= maxDelayMs)) return false
+  await discard(answer.response)
+  await sleep(wait, call.signal)
+  return true
 }
 
 /**
@@ -148,170 +167,35 @@ function excerptOf(data: unknown, secrets: readonly string[]): string | undefine
  * rate limits and turns a failed response into a `BiscuitError`.
  */
 export function createHttpClient(options: HttpClientOptions): HttpClient {
-  const { connector, connection } = options
-  const doFetch = options.fetch ?? globalThis.fetch
-  const sleep = options.sleep ?? defaultSleep
-  const maxRetries = Math.max(0, options.maxRetries ?? 3)
-  const maxDelayMs = options.maxDelayMs ?? 30_000
-  const baseDelayMs = options.baseDelayMs ?? 500
-  const now = options.now ?? (() => new Date())
-  const authorize = connector.authorize ?? bearer
+  const client = clientOf(options)
 
   async function request<T = unknown>(input: HttpRequest): Promise<HttpResponse<T>> {
-    const method = (input.method ?? 'GET').toUpperCase()
-    const base = isFunction(connector.baseUrl) ? connector.baseUrl(connection) : connector.baseUrl
-    const target = resolveUrl(base, input.url)
-    appendQuery(target, input.query)
-    const sameOrigin = target.origin === resolveUrl(base, '').origin
-    const withAuth = input.auth ?? sameOrigin
-
-    const baseHeaders = new Headers({ accept: 'application/json' })
-    for (const [key, value] of Object.entries(connector.headers ?? {})) baseHeaders.set(key, value)
-    for (const [key, value] of Object.entries(input.headers ?? {})) baseHeaders.set(key, value)
-
-    let body: BodyInit | undefined
-    if (input.json !== undefined) {
-      body = JSON.stringify(input.json)
-      if (!baseHeaders.has('content-type')) baseHeaders.set('content-type', 'application/json')
-    } else if (input.form !== undefined) {
-      const form = new URL('http://form.invalid')
-      appendQuery(form, input.form)
-      body = form.searchParams.toString()
-      if (!baseHeaders.has('content-type')) {
-        baseHeaders.set('content-type', 'application/x-www-form-urlencoded')
-      }
-    } else if (input.body !== undefined) {
-      body = input.body
-    }
-    const canResend = !(body instanceof ReadableStream)
-    const label = `${method} ${target.origin}${target.pathname}`
-
-    let credentials: Credentials = withAuth ? await options.credentials() : {}
+    const call = callOf(options, input)
+    let credentials: Credentials = call.withAuth ? await options.credentials() : {}
     let refreshed = false
     let retries = 0
-
     for (;;) {
-      const url = new URL(target)
-      const headers = new Headers(baseHeaders)
-      if (withAuth) authorize({ url, headers }, credentials, connection)
-
-      let response: Response
-      try {
-        response = await doFetch(url, { method, headers, body, signal: input.signal })
-      } catch (error) {
-        if (input.signal?.aborted) throw error
-        if (IDEMPOTENT.has(method) && canResend && retries < maxRetries) {
-          await sleep(Math.min(baseDelayMs * 2 ** retries, maxDelayMs), input.signal)
-          retries += 1
-          continue
-        }
-        // The cause can hold the URL with a key in the query, so it is not attached.
-        throw new BiscuitError('UPSTREAM', `${label} failed: no response from the service.`)
+      const sent = await send(client, call, credentials, retries)
+      if (!sent) {
+        retries += 1
+        continue
       }
-
-      const { status } = response
-      let rateLimit = connector.rateLimit?.({ status, headers: response.headers })
-      const retryAfter = retryAfterMs(response.headers, now())
-
-      // The body is read one time. `classify` needs it before the status decides anything.
-      let parsed: { data: unknown } | undefined
-      const read = async (): Promise<unknown> => {
-        parsed ??= { data: await parseBody(response, method).catch(() => undefined) }
-        return parsed.data
+      const { response } = sent
+      const answer = await answerOf(options, call, response, client.now)
+      if (isSuccess(answer)) {
+        const data = (await answer.read()) as T
+        return { status: response.status, headers: response.headers, data }
       }
-      let verdict: ResponseClass | undefined
-      if (connector.classify) {
-        const data = await read()
-        verdict = connector.classify({
-          status,
-          headers: response.headers,
-          data: data instanceof ArrayBuffer ? undefined : data,
-        })
-      }
-      const limited = verdict ? verdict.kind === 'rate-limited' : status === 429
-      const reauth = verdict ? verdict.kind === 'needs-reauth' : status === 401 && withAuth
-
-      // The wait that the connector asks for, when `classify` gave one.
-      let askedWait: number | undefined
-      if (verdict?.kind === 'rate-limited') {
-        if (isNumber(verdict.retryAfterSeconds) && Number.isFinite(verdict.retryAfterSeconds)) {
-          askedWait = Math.max(0, verdict.retryAfterSeconds * 1000)
-        } else if (isString(verdict.resetAt)) {
-          const reset = Date.parse(verdict.resetAt)
-          if (!Number.isNaN(reset)) askedWait = Math.max(0, reset - now().getTime())
-        }
-      }
-      if (limited && !rateLimit) {
-        const wait = askedWait ?? retryAfter
-        rateLimit = {
-          remaining: 0,
-          ...(wait === undefined
-            ? {}
-            : { resetAt: new Date(now().getTime() + wait).toISOString() }),
-        }
-      }
-      if (rateLimit) options.onRateLimit?.(rateLimit)
-
-      if (!verdict && status >= 200 && status < 300) {
-        const data = (parsed ? parsed.data : await parseBody(response, method)) as T
-        return { status, headers: response.headers, data }
-      }
-
       const secrets = secretValues(credentials)
-
-      if (reauth) {
-        await response.body?.cancel().catch(() => undefined)
-        if (withAuth && !refreshed && canResend) {
-          refreshed = true
-          credentials = await options.credentials({ refresh: true })
-          continue
-        }
-        throw new BiscuitError(
-          'NEEDS_REAUTH',
-          `${label} returned ${status}. The connection needs a new grant.`,
-          { status, details: { connectionId: connection.id } },
-        )
+      if (answer.reauth) {
+        credentials = await newCredentials(client, call, response, refreshed)
+        refreshed = true
+        continue
       }
-
-      const retryable =
-        limited || (!verdict && status >= 500 && status < 600 && IDEMPOTENT.has(method))
-      if (retryable && canResend && retries < maxRetries) {
-        let wait = askedWait ?? retryAfter
-        if (wait === undefined && limited && rateLimit?.resetAt) {
-          const reset = Date.parse(rateLimit.resetAt)
-          if (!Number.isNaN(reset)) wait = Math.max(0, reset - now().getTime())
-        }
-        wait ??= baseDelayMs * 2 ** retries
-        if (wait <= maxDelayMs) {
-          await response.body?.cancel().catch(() => undefined)
-          await sleep(wait, input.signal)
-          retries += 1
-          continue
-        }
+      if (!(await waitForRetry(client, call, answer, retries))) {
+        throw await failureOf(call, answer, secrets)
       }
-
-      const excerpt = excerptOf(await read(), secrets)
-      const details = {
-        method,
-        url: `${target.origin}${target.pathname}`,
-        ...(excerpt === undefined ? {} : { body: excerpt }),
-        ...(rateLimit ? { rateLimit } : {}),
-      }
-      if (limited) {
-        throw new BiscuitError(
-          'RATE_LIMITED',
-          `${label} returned ${status}. The rate limit is used up.`,
-          { status, details },
-        )
-      }
-      if (verdict?.kind === 'error') {
-        throw new BiscuitError(
-          'UPSTREAM',
-          `${label} failed: ${redact(verdict.message, secrets, 300)}`,
-          { status, details },
-        )
-      }
-      throw new BiscuitError('UPSTREAM', `${label} returned ${status}.`, { status, details })
+      retries += 1
     }
   }
 
