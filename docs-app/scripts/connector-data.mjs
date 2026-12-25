@@ -45,7 +45,6 @@ function summary(connector) {
     })),
     webhooks: Boolean(connector.webhooks),
     references: (connector.references ?? []).length,
-    skipped: (connector.skipped ?? []).length,
   }
 }
 

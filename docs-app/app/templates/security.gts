@@ -1,7 +1,7 @@
 import { Sample } from 'docs-app/components/example'
 import policy from '../../samples/concepts/policy.ts?raw'
 
-<template>
+const Intro = <template>
   <h1>Security</h1>
   <p class="lead">
     What Biscuit protects, what your app must protect, and what stays a risk.
@@ -12,7 +12,9 @@ import policy from '../../samples/concepts/policy.ts?raw'
       ran against its live service.
     </p>
   </div>
+</template>
 
+const Tokens = <template>
   <h2>Tokens</h2>
   <ul>
     <li>The store seals each token with AES-256-GCM. The database holds no plaintext token.</li>
@@ -22,7 +24,9 @@ import policy from '../../samples/concepts/policy.ts?raw'
     <li>A token is not in a <code>Connection</code>, an error, an approval, a tool result or a log line.</li>
     <li>The conformance suite checks the last two points for each connector, with a fake token.</li>
   </ul>
+</template>
 
+const Webhooks = <template>
   <h2>Webhooks</h2>
   <ul>
     <li>Nothing is applied before the connector accepts the signature of the request.</li>
@@ -34,7 +38,9 @@ import policy from '../../samples/concepts/policy.ts?raw'
       no time. There, only the delivery id stops a replay.
     </li>
   </ul>
+</template>
 
+const FailClosedDefaults = <template>
   <h2>Fail-closed defaults</h2>
   <ul>
     <li>With no <code>approveWrite</code>, each action that is not a read is refused.</li>
@@ -45,7 +51,9 @@ import policy from '../../samples/concepts/policy.ts?raw'
     <li>A scope list with no entry for a connector hides that connector.</li>
     <li>A hook that throws, or that gives an answer that is not valid, is a refusal.</li>
   </ul>
+</template>
 
+const UntrustedContent = <template>
   <h2>Untrusted content</h2>
   <p>
     An issue body, a Slack message or a Notion page can hold text that reads as an instruction to
@@ -60,7 +68,9 @@ import policy from '../../samples/concepts/policy.ts?raw'
     The notice does not make a model safe. A model can still follow the text. So the real
     control is the policy: decide which writes an agent can run with no person.
   </p>
+</template>
 
+const ApprovalsByAPersonOnly = <template>
   <h2>Approvals: by a person only</h2>
   <ul>
     <li>No tool and no MCP method approves an approval.</li>
@@ -73,7 +83,9 @@ import policy from '../../samples/concepts/policy.ts?raw'
       read.
     </li>
   </ul>
+</template>
 
+const MirrorPrivacyAndFilterQuery = <template>
   <h2>Mirror privacy and <code>filterQuery</code></h2>
   <p>
     <strong>The mirror holds data of many people.</strong>
@@ -95,7 +107,9 @@ import policy from '../../samples/concepts/policy.ts?raw'
     <li>The live rooms of <code>@biscuit-ts/dovetail</code> ask the same hook before a join.</li>
     <li>With semantic search, the text of each record goes to your embedding function.</li>
   </ul>
+</template>
 
+const TenantIsolation = <template>
   <h2>Tenant isolation</h2>
   <ul>
     <li>Each call needs a tenant. The tenant comes from your <code>authenticate</code>, never from a request body.</li>
@@ -105,7 +119,9 @@ import policy from '../../samples/concepts/policy.ts?raw'
     <li>The row level security option adds a second barrier in Postgres: see <a href="#/store">The store</a>.</li>
     <li>A webhook names an account, not a tenant. So one event goes to each connection of that account.</li>
   </ul>
+</template>
 
+const WhatYourAppMustDo = <template>
   <h2>What your app must do</h2>
   <ol>
     <li>Write <code>approveWrite</code> and <code>filterQuery</code>. Test them.</li>
@@ -116,4 +132,24 @@ import policy from '../../samples/concepts/policy.ts?raw'
     <li>Check the <code>Origin</code> header when a browser can reach an MCP endpoint that you mount yourself.</li>
   </ol>
   <p class="next">Next: <a href="#/hosting">Hosting recipes</a>.</p>
+</template>
+
+<template>
+  <Intro />
+
+  <Tokens />
+
+  <Webhooks />
+
+  <FailClosedDefaults />
+
+  <UntrustedContent />
+
+  <ApprovalsByAPersonOnly />
+
+  <MirrorPrivacyAndFilterQuery />
+
+  <TenantIsolation />
+
+  <WhatYourAppMustDo />
 </template>

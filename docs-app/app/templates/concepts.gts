@@ -4,10 +4,12 @@ import approvals from '../../samples/concepts/approvals.ts?raw'
 import links from '../../samples/concepts/links.ts?raw'
 import untrusted from '../../samples/concepts/untrusted.ts?raw'
 
-<template>
+const Intro = <template>
   <h1>Concepts</h1>
   <p class="lead">The words that each other page of this guide uses.</p>
+</template>
 
+const ConnectorsAndActions = <template>
   <h2>Connectors and actions</h2>
   <p>
     A connector is the code for one service. It has the auth flows, the actions, the mirrored
@@ -24,7 +26,9 @@ import untrusted from '../../samples/concepts/untrusted.ts?raw'
     operation. A person then reviews the important ones. So a connector can have more than 1,000
     actions.
   </p>
+</template>
 
+const RiskLabels = <template>
   <h2>Risk labels</h2>
   <p>Each action has one of four risk labels. Your policy reads the label.</p>
   <div class="table-wrap" tabindex="0">
@@ -45,7 +49,9 @@ import untrusted from '../../samples/concepts/untrusted.ts?raw'
     <code>approveWrite</code>
     decides.
   </p>
+</template>
 
+const ConnectionsAndTheTwoIdentities = <template>
   <h2>Connections and the two identities</h2>
   <p>
     A connection is one grant of one account of a service, in one tenant of your app. Its tokens
@@ -76,7 +82,9 @@ import untrusted from '../../samples/concepts/untrusted.ts?raw'
     <code>install</code>
     of the tenant.
   </p>
+</template>
 
+const TheMirrorSharedTypesAndLinks = <template>
   <h2>The mirror, shared types and links</h2>
   <p>
     The mirror holds a copy of the records of each connection. The worker fills it. Webhooks keep
@@ -101,7 +109,9 @@ import untrusted from '../../samples/concepts/untrusted.ts?raw'
     text. It also joins two people with the same key, for example the same email.
   </p>
   <Sample @file="concepts/links.ts" @source={{links}} />
+</template>
 
+const PolicyHooksAndFailClosedDefaults = <template>
   <h2>Policy hooks and fail-closed defaults</h2>
   <p>The policy is an object of your app with three functions.</p>
   <Sample @file="concepts/policy.ts" @source={{policy}} />
@@ -124,7 +134,9 @@ import untrusted from '../../samples/concepts/untrusted.ts?raw'
     <code>mode: 'development'</code>
     lets a query run with no policy. It never lets a write run with no policy.
   </p>
+</template>
 
+const Approvals = <template>
   <h2>Approvals</h2>
   <p>
     When
@@ -139,7 +151,9 @@ import untrusted from '../../samples/concepts/untrusted.ts?raw'
     <li>A pending approval expires after one day by default.</li>
     <li>Biscuit does not check who can approve. Your app does. Never give approve to an agent.</li>
   </ul>
+</template>
 
+const UntrustedContent = <template>
   <h2>Untrusted content</h2>
   <p>
     Text of a service is data. An issue body or a Slack message can hold a sentence that reads as
@@ -152,4 +166,22 @@ import untrusted from '../../samples/concepts/untrusted.ts?raw'
     <a href="#/security">Security</a>.
   </p>
   <p class="next">Next: <a href="#/agents">Agents: tools and MCP</a>.</p>
+</template>
+
+<template>
+  <Intro />
+
+  <ConnectorsAndActions />
+
+  <RiskLabels />
+
+  <ConnectionsAndTheTwoIdentities />
+
+  <TheMirrorSharedTypesAndLinks />
+
+  <PolicyHooksAndFailClosedDefaults />
+
+  <Approvals />
+
+  <UntrustedContent />
 </template>

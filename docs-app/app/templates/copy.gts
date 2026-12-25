@@ -1,4 +1,5 @@
-<template>
+const Intro = <template>
+{{! The left edge: the code samples of this page start there, so no text loses its indent. }}
   <h1>Copy the source</h1>
   <p class="lead">
     Use the connectors and the components from npm, or copy their source into your app and own
@@ -16,7 +17,9 @@
       <code>node packages/cli/bin/biscuit.mjs add notion --cwd ../my-app</code>.
     </p>
   </div>
+</template>
 
+const CopyAConnector = <template>
   <h2>Copy a connector</h2>
   <pre tabindex="0"><code class="language-bash">npx @biscuit-ts/cli add github-base</code></pre>
   <pre tabindex="0"><code class="language-text">Created app/biscuit/github/base.ts
@@ -55,7 +58,10 @@ import { actions as issues } from '@biscuit-ts/github/actions/issues'
 import { actions as pulls } from '@biscuit-ts/github/actions/pulls'
 
 export const github = githubConnector(&lbrace; actions: [...issues, ...pulls] &rbrace;)</code></pre>
+</template>
 
+const TheParts = <template>
+{{! The left edge: the code samples of this page start there, so no text loses its indent. }}
   <h2>The parts</h2>
   <div class="table-wrap" tabindex="0">
     <table>
@@ -111,7 +117,10 @@ export const github = githubConnector(&lbrace; actions: [...issues, ...pulls] &r
     or
     <code>millwork</code>. Install them from npm.
   </p>
+</template>
 
+const WhereTheCopiesGo = <template>
+{{! The left edge: the code samples of this page start there, so no text loses its indent. }}
   <h2>Where the copies go</h2>
   <p>
     The default folder is
@@ -133,7 +142,10 @@ export const github = githubConnector(&lbrace; actions: [...issues, ...pulls] &r
     <code>--cwd</code>. Each package gets its own
     <code>biscuit.json</code>.
   </p>
+</template>
 
+const WhatTheCopiesNeed = <template>
+{{! The left edge: the code samples of this page start there, so no text loses its indent. }}
   <h2>What the copies need</h2>
   <ul>
     <li>
@@ -189,7 +201,9 @@ export const github = githubConnector(&lbrace; actions: [...issues, ...pulls] &r
       <a href="#/ember">Ember</a>.
     </li>
   </ul>
+</template>
 
+const BiscuitJson = <template>
   <h2>biscuit.json</h2>
   <p>
     The first
@@ -215,7 +229,9 @@ export const github = githubConnector(&lbrace; actions: [...issues, ...pulls] &r
     must agree with the path in the file. To move the copies, move the files and change
     <code>path</code>.
   </p>
+</template>
 
+const UpdateACopy = <template>
   <h2>Update a copy</h2>
   <p>
     Your copies do not change when Biscuit changes. To update them, run
@@ -230,7 +246,10 @@ npx @biscuit-ts/cli@latest add notion --dry-run
 npx @biscuit-ts/cli@latest add notion --diff connector.ts
 # Use the new version
 npx @biscuit-ts/cli@latest add notion --overwrite</code></pre>
+</template>
 
+const Options = <template>
+{{! The left edge: the code samples of this page start there, so no text loses its indent. }}
   <h2>Options</h2>
   <div class="table-wrap" tabindex="0">
     <table>
@@ -251,4 +270,22 @@ npx @biscuit-ts/cli@latest add notion --overwrite</code></pre>
     </table>
   </div>
   <p class="next">Next: <a href="#/agents">Agents: tools and MCP</a>.</p>
+</template>
+
+<template>
+  <Intro />
+
+  <CopyAConnector />
+
+  <TheParts />
+
+  <WhereTheCopiesGo />
+
+  <WhatTheCopiesNeed />
+
+  <BiscuitJson />
+
+  <UpdateACopy />
+
+  <Options />
 </template>

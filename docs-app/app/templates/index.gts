@@ -1,4 +1,5 @@
-<template>
+const Intro = <template>
+{{! The left edge: the code samples of this page start there, so no text loses its indent. }}
   <h1>What Biscuit is</h1>
   <p class="lead">
     Biscuit connects the agents of your app to the services your team uses. It is a set of
@@ -26,7 +27,10 @@
     Your app owns the policy. Your code decides which write runs, which write waits for a person,
     and what each caller can read. With no policy, Biscuit refuses.
   </p>
+</template>
 
+const TheTwoProcesses = <template>
+{{! The left edge: the code samples of this page start there, so no text loses its indent. }}
   <h2>The two processes</h2>
   <p>Biscuit runs as two processes that share one Postgres store. They share nothing else.</p>
   <div class="table-wrap" tabindex="0">
@@ -53,7 +57,10 @@
     The worker is a long-lived Node program, or a function that a schedule calls. See
     <a href="#/hosting">Hosting recipes</a>.
   </p>
+</template>
 
+const ThePackages = <template>
+{{! The left edge: the code samples of this page start there, so no text loses its indent. }}
   <h2>The packages</h2>
   <div class="table-wrap" tabindex="0">
     <table>
@@ -74,7 +81,9 @@
       </tbody>
     </table>
   </div>
+</template>
 
+const TheStatusA0XPreview = <template>
   <h2>The status: a 0.x preview</h2>
   <div class="notice">
     <p>
@@ -98,7 +107,10 @@ pnpm test</code></pre>
     <code>pnpm link</code>. The samples of this guide import the built packages of the
     repository.
   </p>
+</template>
 
+const HowToReadThisGuide = <template>
+{{! The left edge: the code samples of this page start there, so no text loses its indent. }}
   <h2>How to read this guide</h2>
   <ul>
     <li>
@@ -118,4 +130,16 @@ pnpm test</code></pre>
     <a href="#/quick-start">Quick start</a>, or the
     <a href="#/demo">demo</a>.
   </p>
+</template>
+
+<template>
+  <Intro />
+
+  <TheTwoProcesses />
+
+  <ThePackages />
+
+  <TheStatusA0XPreview />
+
+  <HowToReadThisGuide />
 </template>

@@ -38,4 +38,26 @@ module('Unit | guide palette', function () {
       ['flags', 'flags#setup', 'flags#setup-1', 'flags#setup-2'],
     )
   })
+
+  test('a page with a template for each section gives the same entries', function (assert) {
+    const page = `const Intro = <template>
+  <h1>Flags</h1>
+  <p>One.</p>
+</template>
+
+const Setup = <template>
+  <h2>Setup</h2>
+  <p>Two.</p>
+</template>
+
+<template>
+  <Intro />
+
+  <Setup />
+</template>`
+    assert.deepEqual(entriesOf('flags', page), [
+      { id: 'flags', title: 'Flags', page: 'Flags', text: 'One.' },
+      { id: 'flags#setup', title: 'Setup', page: 'Flags', text: 'Two.' },
+    ])
+  })
 })

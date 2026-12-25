@@ -2,7 +2,7 @@ import { Sample } from 'docs-app/components/example'
 import worker from '../../samples/worker/worker.ts?raw'
 import cron from '../../samples/worker/cron.ts?raw'
 
-<template>
+const Intro = <template>
   <h1>The worker</h1>
   <p class="lead">
     <code>@biscuit-ts/worker</code>
@@ -10,7 +10,9 @@ import cron from '../../samples/worker/cron.ts?raw'
     else.
   </p>
   <Sample @file="worker/worker.ts" @source={{worker}} />
+</template>
 
+const Backfill = <template>
   <h2>Backfill</h2>
   <p>
     A connector declares sync resources, for example
@@ -33,7 +35,9 @@ import cron from '../../samples/worker/cron.ts?raw'
     Most connectors bound the first pass: the default reads the last 90 days. See each connector
     page.
   </p>
+</template>
 
+const Polling = <template>
   <h2>Polling</h2>
   <p>
     After the backfill, the worker reads each resource again every
@@ -50,7 +54,9 @@ import cron from '../../samples/worker/cron.ts?raw'
     Webhooks are the fast path for most connectors. The web process applies them directly. The
     worker has no webhook queue. The polls find a change when a webhook delivery was lost.
   </p>
+</template>
 
+const RateLimitsAndFailures = <template>
   <h2>Rate limits and failures</h2>
   <ul>
     <li>A rate limit is not a failure. The worker waits until the reset time of the service.</li>
@@ -59,7 +65,9 @@ import cron from '../../samples/worker/cron.ts?raw'
     <li><code>NEEDS_REAUTH</code> stops each resource of the connection. A person must connect again.</li>
     <li>The worker cuts each credential value out of an error message.</li>
   </ul>
+</template>
 
+const Leases = <template>
   <h2>Leases</h2>
   <p>
     Two worker processes must not run one resource of one connection at one time. The worker
@@ -114,7 +122,9 @@ import cron from '../../samples/worker/cron.ts?raw'
     time of one write must be less than 10 seconds. The worker README has the details, and a
     sketch of a lease on a Postgres advisory lock. No test runs that sketch.
   </p>
+</template>
 
+const Status = <template>
   <h2>Status</h2>
   <p>
     <code>worker.status(connectionId)</code>
@@ -148,7 +158,9 @@ import cron from '../../samples/worker/cron.ts?raw'
     of the Ember addon uses the same machine: see
     <a href="#/ember">Ember</a>.
   </p>
+</template>
 
+const TheCronVariant = <template>
   <h2>The cron variant</h2>
   <p>
     A host with no long-lived process calls
@@ -160,7 +172,9 @@ import cron from '../../samples/worker/cron.ts?raw'
     The worker checks the budget before each page. A page in flight finishes. So a run can pass
     the budget by one page.
   </p>
+</template>
 
+const LimitsOfThisVersion = <template>
   <h2>Limits of this version</h2>
   <ul>
     <li>A store with no <code>listSyncableConnections</code> needs the <code>tenants</code> or the <code>connections</code> option.</li>
@@ -169,4 +183,22 @@ import cron from '../../samples/worker/cron.ts?raw'
     <li>A second worker process learns a rate limit only when it meets it.</li>
   </ul>
   <p class="next">Next: <a href="#/store">The store</a>.</p>
+</template>
+
+<template>
+  <Intro />
+
+  <Backfill />
+
+  <Polling />
+
+  <RateLimitsAndFailures />
+
+  <Leases />
+
+  <Status />
+
+  <TheCronVariant />
+
+  <LimitsOfThisVersion />
 </template>

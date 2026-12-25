@@ -1,5 +1,6 @@
 // The in-page demo: a scripted "agent" calls the real tools of a real Biscuit runtime. The
 // services are fake. See lib/fake/backend.ts and app/demo/script.ts.
+import type { TOC } from '@ember/component/template-only'
 import Component from '@glimmer/component'
 import { tracked } from '@glimmer/tracking'
 import { on } from '@ember/modifier'
@@ -42,6 +43,75 @@ const relationOf = (structured: Record<string, unknown>): string => {
 }
 
 const pretty = (value: unknown) => JSON.stringify(value, null, 2)
+
+/** What the page shows of one call. */
+const callOf = (step: ScriptStep, number: number, result: ToolResult): Call => ({
+  step,
+  number,
+  input: pretty(step.input),
+  result: pretty(result.structured),
+  status: result.status,
+  relation: step.tool === 'biscuit_links' ? relationOf(result.structured) : '',
+  ui: (step.ui?.(result) ?? []).map(specOf),
+})
+
+const errorText = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
+
+const CallItem: TOC<{ Args: { call: Call } }> = <template><li class="demo-call" data-demo-call={{@call.step.tool}} data-demo-call-status={{@call.status}}>
+        <p class="demo-say"><span class="demo-who">Scripted agent</span> {{@call.step.say}}</p>
+        <p class="demo-tool">
+          <span class="demo-step">Call {{@call.number}}</span>
+          <code>{{@call.step.tool}}</code>
+          <span class="demo-result-status" data-status={{@call.status}}>{{@call.status}}</span>
+        </p>
+        <div class="demo-io">
+          <div>
+            <p class="demo-io-label">Input</p>
+            <pre tabindex="0"><code class="language-json">{{@call.input}}</code></pre>
+          </div>
+          <div>
+            <p class="demo-io-label">Result</p>
+            <pre tabindex="0"><code class="language-json">{{@call.result}}</code></pre>
+          </div>
+        </div>
+      </li>
+</template>
+
+const JoinedPanel: TOC<{ Args: { relation: string; ui: readonly Spec[] } }> = <template><div class="demo-panel" data-demo-joined>
+      <h3>What the link pass joined</h3>
+      <p>
+        The link pass found the URL of the pull request in the text of the Slack message. It
+        stored one link:
+        <span class="demo-wafer" data-demo-relation>{{@relation}}</span>
+      </p>
+      <p>
+        The scripted agent then writes two elements of generated UI. The real
+        <code>&lt;Render&gt;</code>
+        of Marquetry shows them, with the catalog of
+        <code>@biscuit-ts/marquetry</code>. Each card loads its record through the API.
+      </p>
+      <div class="demo-join">
+        {{#each @ui as |spec|}}
+          <Render @spec={{spec}} @catalog={{biscuitCatalog}} @registry={{biscuitRegistry}} />
+        {{/each}}
+      </div>
+    </div>
+</template>
+
+const ApprovalPanel: TOC<{ Args: { ui: readonly Spec[] } }> = <template><div class="demo-panel" data-demo-approval>
+      <h3>The host policy answered "ask"</h3>
+      <p>
+        The action has the risk <code>public</code>. The policy of this page asks a person for
+        each public write. You are that person. The agent placed the catalog entry
+        <code>BiscuitApproval</code>
+        with one prop, the id. The card reads the action and the input from the server.
+      </p>
+      {{#each @ui as |spec|}}
+        <Render @spec={{spec}} @catalog={{biscuitCatalog}} @registry={{biscuitRegistry}} />
+      {{/each}}
+    </div>
+</template>
 
 export default class AgentDemo extends Component {
   @service declare biscuit: BiscuitService
@@ -93,6 +163,7 @@ export default class AgentDemo extends Component {
     this.tools = []
     this.calls = []
     this.approval = undefined
+    this.busy = false
     this.failure = ''
     try {
       // The runtime and the connectors load with this page only, not with the guide.
@@ -109,37 +180,32 @@ export default class AgentDemo extends Component {
       })
       this.backend = backend
     } catch (error) {
-      this.failure = `The demo did not start: ${error instanceof Error ? error.message : String(error)}`
+      if (run !== this.run || this.isDestroying) return
+      this.failure = `The demo did not start: ${errorText(error)}`
     }
   }
 
   step = async (): Promise<void> => {
     const { backend, next } = this
     if (!backend || !next || this.busy) return
+    // A reset starts a new run. An answer for the old run changes nothing.
+    const { run } = this
+    const isOld = () => run !== this.run
     this.busy = true
     try {
       const tool = this.tools.find(item => item.name === next.tool)
       if (!tool) throw new Error(`No tool ${next.tool}`)
       const result = await waitForPromise(tool.execute(next.input))
-      this.calls = [
-        ...this.calls,
-        {
-          step: next,
-          number: this.calls.length + 1,
-          input: pretty(next.input),
-          result: pretty(result.structured),
-          status: result.status,
-          relation: next.tool === 'biscuit_links' ? relationOf(result.structured) : '',
-          ui: (next.ui?.(result) ?? []).map(specOf),
-        },
-      ]
+      if (isOld()) return
+      this.calls = [...this.calls, callOf(next, this.calls.length + 1, result)]
       if (result.status === 'pending' && result.approvalId) {
-        this.approval = await waitForPromise(backend.client.approvals.get(result.approvalId))
+        const approval = await waitForPromise(backend.client.approvals.get(result.approvalId))
+        if (!isOld()) this.approval = approval
       }
     } catch (error) {
-      this.failure = error instanceof Error ? error.message : String(error)
+      if (!isOld()) this.failure = errorText(error)
     } finally {
-      this.busy = false
+      if (!isOld()) this.busy = false
     }
   }
 
@@ -192,62 +258,16 @@ export default class AgentDemo extends Component {
 
       <ol class="demo-calls" aria-label="Tool calls">
         {{#each this.calls as |call|}}
-          <li class="demo-call" data-demo-call={{call.step.tool}} data-demo-call-status={{call.status}}>
-            <p class="demo-say"><span class="demo-who">Scripted agent</span> {{call.step.say}}</p>
-            <p class="demo-tool">
-              <span class="demo-step">Call {{call.number}}</span>
-              <code>{{call.step.tool}}</code>
-              <span class="demo-result-status" data-status={{call.status}}>{{call.status}}</span>
-            </p>
-            <div class="demo-io">
-              <div>
-                <p class="demo-io-label">Input</p>
-                <pre tabindex="0"><code class="language-json">{{call.input}}</code></pre>
-              </div>
-              <div>
-                <p class="demo-io-label">Result</p>
-                <pre tabindex="0"><code class="language-json">{{call.result}}</code></pre>
-              </div>
-            </div>
-          </li>
+          <CallItem @call={{call}} />
         {{/each}}
       </ol>
 
       {{#if this.linkUi.length}}
-        <div class="demo-panel" data-demo-joined>
-          <h3>What the link pass joined</h3>
-          <p>
-            The link pass found the URL of the pull request in the text of the Slack message. It
-            stored one link:
-            <span class="demo-wafer" data-demo-relation>{{this.relation}}</span>
-          </p>
-          <p>
-            The scripted agent then writes two elements of generated UI. The real
-            <code>&lt;Render&gt;</code>
-            of Marquetry shows them, with the catalog of
-            <code>@biscuit-ts/marquetry</code>. Each card loads its record through the API.
-          </p>
-          <div class="demo-join">
-            {{#each this.linkUi as |spec|}}
-              <Render @spec={{spec}} @catalog={{biscuitCatalog}} @registry={{biscuitRegistry}} />
-            {{/each}}
-          </div>
-        </div>
+        <JoinedPanel @relation={{this.relation}} @ui={{this.linkUi}} />
       {{/if}}
 
       {{#if this.approval}}
-        <div class="demo-panel" data-demo-approval>
-          <h3>The host policy answered "ask"</h3>
-          <p>
-            The action has the risk <code>public</code>. The policy of this page asks a person for
-            each public write. You are that person. The agent placed the catalog entry
-            <code>BiscuitApproval</code>
-            with one prop, the id. The card reads the action and the input from the server.
-          </p>
-          {{#each this.approvalUi as |spec|}}
-            <Render @spec={{spec}} @catalog={{biscuitCatalog}} @registry={{biscuitRegistry}} />
-          {{/each}}
-        </div>
+        <ApprovalPanel @ui={{this.approvalUi}} />
       {{/if}}
 
       {{#if this.approved}}
