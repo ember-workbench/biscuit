@@ -33,48 +33,68 @@ export interface Derived {
   readonly partial: boolean
 }
 
-/** Loads the lists, and the links when asked, and builds the stacks. */
-export async function derive(graphql: GraphqlCall, options: DeriveOptions): Promise<Derived> {
-  const lists: LoadedList[] = []
-  for (const kind of options.lists) {
-    lists.push(
-      await loadList(graphql, kind, {
-        ...(options.maxPages === undefined ? {} : { maxPages: options.maxPages }),
-        ...(options.restack === undefined ? {} : { restack: options.restack }),
-      }),
-    )
-  }
-  const pullRequests = new Map<string, PullRequest>()
-  for (const list of lists) {
-    for (const pr of list.pullRequests) if (!pullRequests.has(pr.id)) pullRequests.set(pr.id, pr)
-  }
+/** Adds each item whose key is not there. The first one wins. */
+function addNew<T>(all: Map<string, T>, key: string, item: T): void {
+  if (!all.has(key)) all.set(key, item)
+}
 
-  let links: Map<string, RepoLinks> | undefined
-  let keys: Set<string> | undefined
-  if (options.withLinks) {
-    const repos = new Map<string, string>()
-    for (const repo of [...[...pullRequests.values()].map(pr => pr.repo), ...(options.repos ?? [])])
-      if (!repos.has(repo.toLowerCase())) repos.set(repo.toLowerCase(), repo)
-    links = await loadLinks(graphql, [...repos.values()])
-    keys = knownKeys(links.values())
-  }
+type Links = Required<Pick<Derived, 'links' | 'keys'>>
 
+/** The links of each repo of the pull requests, and of more repos. */
+async function readLinksOf(
+  graphql: GraphqlCall,
+  pullRequests: readonly PullRequest[],
+  more: readonly string[] = [],
+): Promise<Links> {
+  const repos = new Map<string, string>()
+  for (const repo of [...pullRequests.map(pr => pr.repo), ...more]) {
+    addNew(repos, repo.toLowerCase(), repo)
+  }
+  const links = await loadLinks(graphql, [...repos.values()])
+  return { links, keys: knownKeys(links.values()) }
+}
+
+/** The stacks of the lists, each one time. */
+function stacksOf(
+  lists: readonly LoadedList[],
+  found: Links | undefined,
+  appUrl: string | undefined,
+): StackView[] {
   const stacks = new Map<string, StackView>()
-  for (const list of lists) {
-    for (const group of list.groups) {
+  for (const { kind, groups } of lists) {
+    for (const group of groups) {
       const view = stackView(group, {
-        list: list.kind,
-        ...(options.appUrl === undefined ? {} : { appUrl: options.appUrl }),
-        ...(links && keys ? { links: { repos: links, keys } } : {}),
+        list: kind,
+        ...(appUrl === undefined ? {} : { appUrl }),
+        ...(found ? { links: { repos: found.links, keys: found.keys } } : {}),
       })
-      if (!stacks.has(view.id)) stacks.set(view.id, view)
+      addNew(stacks, view.id, view)
     }
   }
+  return [...stacks.values()]
+}
+
+/** Loads the lists, and the links when asked, and builds the stacks. */
+export async function derive(graphql: GraphqlCall, options: DeriveOptions): Promise<Derived> {
+  const { maxPages, restack } = options
+  const limits = {
+    ...(maxPages === undefined ? {} : { maxPages }),
+    ...(restack === undefined ? {} : { restack }),
+  }
+  const lists: LoadedList[] = []
+  for (const kind of options.lists) lists.push(await loadList(graphql, kind, limits))
+
+  const byId = new Map<string, PullRequest>()
+  for (const pr of lists.flatMap(list => list.pullRequests)) addNew(byId, pr.id, pr)
+  const pullRequests = [...byId.values()]
+  const found = options.withLinks
+    ? await readLinksOf(graphql, pullRequests, options.repos)
+    : undefined
   return {
     lists,
-    stacks: [...stacks.values()],
-    pullRequests: [...pullRequests.values()],
-    ...(links && keys ? { links, keys } : {}),
+    stacks: stacksOf(lists, found, options.appUrl),
+    pullRequests,
+    ...found,
     partial: lists.some(list => list.more || list.unreadable > 0),
   }
 }

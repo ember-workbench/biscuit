@@ -109,16 +109,87 @@ function oneOf<T extends string>(values: readonly T[], value: unknown): T | unde
 const isFiniteNumber = (value: unknown): value is number =>
   isNumber(value) && Number.isFinite(value)
 
-/** `ok` with the value, or not ok: the field is bad. Null and missing are kept apart. */
+/** The mark of a field that is there and that Kiln cannot read. */
+const BAD = Symbol('bad')
+
+/** Reads an object. Null and missing stay as they are. */
 function optionalObject<T>(
   raw: unknown,
   read: (value: Record<string, unknown>) => T | undefined,
-): { ok: true; value: T | null | undefined } | { ok: false } {
-  if (raw === undefined) return { ok: true, value: undefined }
-  if (raw === null) return { ok: true, value: null }
-  if (!isPlainObject(raw)) return { ok: false }
-  const value = read(raw)
-  return value === undefined ? { ok: false } : { ok: true, value }
+): T | null | undefined | typeof BAD {
+  if (raw === undefined || raw === null) return raw
+  if (!isPlainObject(raw)) return BAD
+  return read(raw) ?? BAD
+}
+
+const TEXTS = [
+  'id',
+  'title',
+  'body',
+  'url',
+  'state',
+  'updatedAt',
+  'baseRefName',
+  'headRefName',
+  'headRefOid',
+  'mergeable',
+  'mergeStateStatus',
+] as const
+
+type Raw = Record<string, unknown>
+
+/** The fields that each node must have. */
+type Required = Raw & {
+  number: number
+  isDraft: boolean
+  isCrossRepository: boolean
+  repository: { nameWithOwner: string }
+} & Record<(typeof TEXTS)[number], string>
+
+function hasRequired(raw: unknown): raw is Required {
+  if (!isPlainObject(raw)) return false
+  if (!TEXTS.every(key => isString(raw[key]))) return false
+  if (!isFiniteNumber(raw['number'])) return false
+  if (!isBoolean(raw['isDraft']) || !isBoolean(raw['isCrossRepository'])) return false
+  const repository = raw['repository']
+  return isPlainObject(repository) && isString(repository['nameWithOwner'])
+}
+
+function readStack(value: Raw): NonNullable<ListNode['stack']> | undefined {
+  const { number, size, baseRefName } = value
+  if (!isFiniteNumber(number) || !isFiniteNumber(size) || !isString(baseRefName)) return undefined
+  return { number, size, baseRefName }
+}
+
+/** The fields that can be null or missing. */
+interface OptionalFields {
+  author: ListNode['author'] | undefined
+  statusCheckRollup: ListNode['statusCheckRollup'] | undefined
+  reviewDecision: string | null
+  stack: ListNode['stack'] | undefined
+  stackEntry: ListNode['stackEntry'] | undefined
+}
+
+/** Reads the optional fields. `BAD` marks a wrong one. */
+function readOptional(raw: Raw): {
+  [K in keyof OptionalFields]: OptionalFields[K] | typeof BAD
+} {
+  const reviewDecision = raw['reviewDecision'] ?? null
+  return {
+    author: optionalObject(raw['author'], ({ login }) => (isString(login) ? { login } : undefined)),
+    statusCheckRollup: optionalObject(raw['statusCheckRollup'], ({ state }) =>
+      isString(state) ? { state } : undefined,
+    ),
+    reviewDecision: reviewDecision === null || isString(reviewDecision) ? reviewDecision : BAD,
+    stack: optionalObject(raw['stack'], readStack),
+    stackEntry: optionalObject(raw['stackEntry'], ({ position }) =>
+      isFiniteNumber(position) ? { position } : undefined,
+    ),
+  }
+}
+
+function isReadable(fields: object): fields is OptionalFields {
+  return !Object.values(fields).includes(BAD)
 }
 
 /**
@@ -127,77 +198,57 @@ function optionalObject<T>(
  * - `undefined`: a node that Kiln cannot read. The caller counts it and leaves it out.
  */
 export function readListNode(raw: unknown): ListNode | 'empty' | undefined {
-  if (!isPlainObject(raw)) return undefined
-  if (Object.keys(raw).length === 0) return 'empty'
-  const texts = [
-    'id',
-    'title',
-    'body',
-    'url',
-    'state',
-    'updatedAt',
-    'baseRefName',
-    'headRefName',
-    'headRefOid',
-    'mergeable',
-    'mergeStateStatus',
-  ] as const
-  if (!texts.every(key => isString(raw[key]))) return undefined
-  if (!isFiniteNumber(raw['number'])) return undefined
-  if (!isBoolean(raw['isDraft']) || !isBoolean(raw['isCrossRepository'])) return undefined
-  const repository = raw['repository']
-  if (!isPlainObject(repository) || !isString(repository['nameWithOwner'])) return undefined
-  const author = optionalObject(raw['author'], value =>
-    isString(value['login']) ? { login: value['login'] } : undefined,
-  )
-  // `author` and `statusCheckRollup` are null or an object. Kiln reads a missing one as null.
-  if (!author.ok) return undefined
-  const rollup = optionalObject(raw['statusCheckRollup'], value =>
-    isString(value['state']) ? { state: value['state'] } : undefined,
-  )
-  if (!rollup.ok) return undefined
-  const reviewDecision = raw['reviewDecision'] ?? null
-  if (reviewDecision !== null && !isString(reviewDecision)) return undefined
-  const stack = optionalObject(raw['stack'], value =>
-    isFiniteNumber(value['number']) &&
-    isFiniteNumber(value['size']) &&
-    isString(value['baseRefName'])
-      ? { number: value['number'], size: value['size'], baseRefName: value['baseRefName'] }
-      : undefined,
-  )
-  if (!stack.ok) return undefined
-  const stackEntry = optionalObject(raw['stackEntry'], value =>
-    isFiniteNumber(value['position']) ? { position: value['position'] } : undefined,
-  )
-  if (!stackEntry.ok) return undefined
-  const text = (key: (typeof texts)[number]): string => raw[key] as string
+  if (isPlainObject(raw) && Object.keys(raw).length === 0) return 'empty'
+  if (!hasRequired(raw)) return undefined
+  const fields = readOptional(raw)
+  if (!isReadable(fields)) return undefined
+  return listNode(raw, fields)
+}
+
+function listNode(raw: Required, fields: OptionalFields): ListNode {
+  const { author, statusCheckRollup, reviewDecision, stack, stackEntry } = fields
   return {
-    id: text('id'),
-    number: raw['number'],
-    title: text('title'),
-    body: text('body'),
-    url: text('url'),
-    isDraft: raw['isDraft'],
-    state: text('state'),
-    updatedAt: text('updatedAt'),
-    author: author.value ?? null,
-    repository: { nameWithOwner: repository['nameWithOwner'] },
-    baseRefName: text('baseRefName'),
-    headRefName: text('headRefName'),
-    headRefOid: text('headRefOid'),
-    isCrossRepository: raw['isCrossRepository'],
+    id: raw.id,
+    number: raw.number,
+    title: raw.title,
+    body: raw.body,
+    url: raw.url,
+    isDraft: raw.isDraft,
+    state: raw.state,
+    updatedAt: raw.updatedAt,
+    // `author` and `statusCheckRollup` are null or an object. Kiln reads a missing one as null.
+    author: author ?? null,
+    repository: { nameWithOwner: raw.repository.nameWithOwner },
+    baseRefName: raw.baseRefName,
+    headRefName: raw.headRefName,
+    headRefOid: raw.headRefOid,
+    isCrossRepository: raw.isCrossRepository,
     reviewDecision,
-    mergeable: text('mergeable'),
-    mergeStateStatus: text('mergeStateStatus'),
-    ...(stack.value === undefined ? {} : { stack: stack.value }),
-    ...(stackEntry.value === undefined ? {} : { stackEntry: stackEntry.value }),
-    statusCheckRollup: rollup.value ?? null,
+    mergeable: raw.mergeable,
+    mergeStateStatus: raw.mergeStateStatus,
+    ...(stack === undefined ? {} : { stack }),
+    ...(stackEntry === undefined ? {} : { stackEntry }),
+    statusCheckRollup: statusCheckRollup ?? null,
+  }
+}
+
+/** The place in the GitHub stack. Undefined when GitHub sent no stack fields. */
+function placeOf({ stack, stackEntry }: ListNode): Pick<PullRequest, 'stack'> {
+  if (stack === null || stackEntry === null) return { stack: null }
+  if (stack === undefined || stackEntry === undefined) return {}
+  return {
+    stack: {
+      number: stack.number,
+      size: stack.size,
+      position: stackEntry.position,
+      base: stack.baseRefName,
+    },
   }
 }
 
 /** One node of GitHub as the model of the list, open or not. */
 export function toPullRequest(node: ListNode, behindBy: number | null): PullRequest {
-  const pr: PullRequest = {
+  return {
     id: node.id,
     repo: node.repository.nameWithOwner,
     number: node.number,
@@ -216,20 +267,8 @@ export function toPullRequest(node: ListNode, behindBy: number | null): PullRequ
     mergeStateStatus: oneOf(MERGE_STATE_STATUSES, node.mergeStateStatus) ?? 'UNKNOWN',
     behindBy,
     updatedAt: node.updatedAt,
+    ...placeOf(node),
   }
-  if (node.stack === null || node.stackEntry === null) return { ...pr, stack: null }
-  if (node.stack !== undefined && node.stackEntry !== undefined) {
-    return {
-      ...pr,
-      stack: {
-        number: node.stack.number,
-        size: node.stack.size,
-        position: node.stackEntry.position,
-        base: node.stack.baseRefName,
-      },
-    }
-  }
-  return pr
 }
 
 /**
