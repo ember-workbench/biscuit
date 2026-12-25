@@ -219,8 +219,10 @@ async function refresh(
   if (!isString(source['access_token'])) {
     throw new BiscuitError('UPSTREAM', 'The Slack token refresh gave no access token.')
   }
+  // The old time is not the time of the new token: with it, each call would refresh again.
+  const { expiresAt: _old, ...kept } = credentials
   return {
-    ...credentials,
+    ...kept,
     ...tokenPair(source),
     ...(isString(source['token_type']) ? { tokenType: source['token_type'] } : {}),
     ...expiry(source['expires_in'], now()),

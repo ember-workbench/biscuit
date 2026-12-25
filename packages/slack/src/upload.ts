@@ -19,7 +19,9 @@ export interface UploadFileInput {
 
 /** `Buffer` drops each character that is not base64, so a wrong text makes a broken file. */
 function base64Bytes(name: string, text: string): Uint8Array<ArrayBuffer> {
-  if (!/^[\w+/-]*={0,2}$/.test(text.replace(/\s+/g, ''))) {
+  const [digits = ''] = text.replace(/\s+/g, '').split(/={1,2}$/)
+  // One digit after the last group of four holds no byte.
+  if (!/^[\w+/-]*$/.test(digits) || digits.length % 4 === 1) {
     throw new BiscuitError('INVALID_INPUT', `${name}: content_base64 is not base64.`)
   }
   return Uint8Array.from(Buffer.from(text, 'base64'))

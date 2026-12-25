@@ -94,8 +94,26 @@ describe('a token refresh that fails for a time', () => {
   })
 })
 
+describe('a token refresh with no time that a date can hold', () => {
+  it.each([undefined, HUGE])('does not keep the time of the old token: %s', async expires_in => {
+    const spec = connector.auth[0]
+    const token = { ok: true, access_token: 'xoxb-new', refresh_token: 'xoxe-new', expires_in }
+    const context = {
+      secret: async (name: string) => name,
+      fetch: async () => Response.json(token),
+      redirectUri: '',
+      settings: {},
+    }
+    const old = { accessToken: 'xoxb-old', refreshToken: 'xoxe-old', expiresAt: '2020-01-01' }
+    expect(await (spec?.type === 'oauth2' && spec.refresh?.(context, old))).toEqual({
+      accessToken: 'xoxb-new',
+      refreshToken: 'xoxe-new',
+    })
+  })
+})
+
 describe('slack.files.uploadV2', () => {
-  it.each(['data:text/plain;base64,aGVsbG8=', 'hello, world', 'aGVsbG8=aGVsbG8='])(
+  it.each(['data:text/plain;base64,aGVsbG8=', 'hello, world', 'aGVsbG8=aGVsbG8=', 'hello'])(
     'refuses a text that is not base64: %s',
     async text => {
       const h = await harness(slack, { connection })
