@@ -37,10 +37,7 @@ export interface Migration {
 }
 
 // Key columns use the "C" collation: a keyset cursor then sorts the same way on each server.
-export const MIGRATIONS: readonly Migration[] = [
-  {
-    name: '001_init',
-    sql: ({ s, language }) => `
+const connectionsTable = ({ s }: MigrationContext): string => `
 create table ${s}.connections (
   id text collate "C" primary key,
   tenant text collate "C" not null check (tenant <> ''),
@@ -59,7 +56,9 @@ create table ${s}.connections (
 create index connections_tenant on ${s}.connections (tenant, connector, created_at);
 create index connections_user on ${s}.connections (tenant, user_id) where user_id is not null;
 create index connections_account on ${s}.connections (connector, account);
+`
 
+const credentialsTable = ({ s }: MigrationContext): string => `
 create table ${s}.credentials (
   connection_id text collate "C" primary key,
   tenant text collate "C" not null check (tenant <> ''),
@@ -69,7 +68,9 @@ create table ${s}.credentials (
   foreign key (tenant, connection_id) references ${s}.connections (tenant, id) on delete cascade
 );
 create index credentials_key on ${s}.credentials (key_id);
+`
 
+const recordsTable = ({ s, language }: MigrationContext): string => `
 create table ${s}.records (
   tenant text collate "C" not null check (tenant <> ''),
   connection_id text collate "C" not null,
@@ -103,7 +104,9 @@ create index records_scope on ${s}.records (tenant, connector, scope) where not 
 create index records_search on ${s}.records using gin (search);
 create index records_data on ${s}.records using gin (data jsonb_path_ops);
 create index records_shared_data on ${s}.records using gin (shared jsonb_path_ops);
+`
 
+const linksTable = ({ s }: MigrationContext): string => `
 create table ${s}.links (
   tenant text collate "C" not null check (tenant <> ''),
   from_connector text collate "C" not null,
@@ -118,7 +121,9 @@ create table ${s}.links (
   primary key (tenant, from_connector, from_type, from_id, to_connector, to_type, to_id, relation, source)
 );
 create index links_to on ${s}.links (tenant, to_connector, to_type, to_id);
+`
 
+const syncStateTable = ({ s }: MigrationContext): string => `
 create table ${s}.sync_state (
   tenant text collate "C" not null check (tenant <> ''),
   connection_id text collate "C" not null,
@@ -133,7 +138,9 @@ create table ${s}.sync_state (
   foreign key (tenant, connection_id) references ${s}.connections (tenant, id) on delete cascade
 );
 create index sync_state_due on ${s}.sync_state (next_run_at);
+`
 
+const deliveriesTable = ({ s }: MigrationContext): string => `
 create table ${s}.deliveries (
   connector text collate "C" not null,
   delivery_id text collate "C" not null,
@@ -141,7 +148,9 @@ create table ${s}.deliveries (
   primary key (connector, delivery_id)
 );
 create index deliveries_seen on ${s}.deliveries (seen_at);
+`
 
+const approvalsTable = ({ s }: MigrationContext): string => `
 create table ${s}.approvals (
   tenant text collate "C" not null check (tenant <> ''),
   id text collate "C" not null,
@@ -160,7 +169,23 @@ create table ${s}.approvals (
   primary key (tenant, id)
 );
 create index approvals_state on ${s}.approvals (tenant, state, created_at desc);
-`,
+`
+
+export const MIGRATIONS: readonly Migration[] = [
+  {
+    name: '001_init',
+    sql: context =>
+      [
+        connectionsTable,
+        credentialsTable,
+        recordsTable,
+        linksTable,
+        syncStateTable,
+        deliveriesTable,
+        approvalsTable,
+      ]
+        .map(table => table(context))
+        .join(''),
   },
   {
     // One row for each lease key. Not a tenant table: a key names a job, like a delivery id.
@@ -246,6 +271,32 @@ export interface MigrateOptions {
   readonly embeddingDimensions?: number
 }
 
+/** The name of the migration that makes the table of the vectors. It needs the extension. */
+const EMBEDDINGS = 'embeddings_001'
+
+/** The table of the vectors. `vector` is the schema of the extension. */
+function embeddingsSql(s: string, vector: string, dimensions: number | undefined): string {
+  return `
+create table ${s}.embeddings (
+  tenant text collate "C" not null check (tenant <> ''),
+  connection_id text collate "C" not null,
+  connector text collate "C" not null,
+  type text collate "C" not null,
+  id text collate "C" not null,
+  hash text not null,
+  embedding "${vector}".vector${dimensions === undefined ? '' : `(${dimensions})`} not null,
+  primary key (tenant, connection_id, connector, type, id),
+  foreign key (tenant, connection_id, connector, type, id)
+    references ${s}.records (tenant, connection_id, connector, type, id) on delete cascade
+);
+${
+  dimensions === undefined
+    ? ''
+    : `create index embeddings_hnsw on ${s}.embeddings
+         using hnsw (embedding "${vector}".vector_cosine_ops);`
+}`
+}
+
 export async function runMigrations(db: Db, options: MigrateOptions): Promise<void> {
   const s = `"${options.schema}"`
   await db.transaction(async tx => {
@@ -263,39 +314,13 @@ export async function runMigrations(db: Db, options: MigrateOptions): Promise<vo
       await exec(tx, migration.sql({ s, language: options.language }))
       await record(tx, s, migration.name)
     }
-    const tables: string[] = [...TENANT_TABLES]
-    if (options.vector !== undefined) {
-      if (!done.has('embeddings_001')) {
-        const type = `"${options.vector}".vector`
-        const dimensions = options.embeddingDimensions
-        await exec(
-          tx,
-          `
-create table ${s}.embeddings (
-  tenant text collate "C" not null check (tenant <> ''),
-  connection_id text collate "C" not null,
-  connector text collate "C" not null,
-  type text collate "C" not null,
-  id text collate "C" not null,
-  hash text not null,
-  embedding ${type}${dimensions === undefined ? '' : `(${dimensions})`} not null,
-  primary key (tenant, connection_id, connector, type, id),
-  foreign key (tenant, connection_id, connector, type, id)
-    references ${s}.records (tenant, connection_id, connector, type, id) on delete cascade
-);
-${
-  dimensions === undefined
-    ? ''
-    : `create index embeddings_hnsw on ${s}.embeddings
-         using hnsw (embedding "${options.vector}".vector_cosine_ops);`
-}`,
-        )
-        await record(tx, s, 'embeddings_001')
-      }
-      tables.push('embeddings')
-    } else if (done.has('embeddings_001')) tables.push('embeddings')
+    if (options.vector !== undefined && !done.has(EMBEDDINGS)) {
+      await exec(tx, embeddingsSql(s, options.vector, options.embeddingDimensions))
+      await record(tx, s, EMBEDDINGS)
+    }
     if (options.rowLevelSecurity) {
-      await exec(tx, rlsSql(s, tables))
+      const embeds = options.vector !== undefined || done.has(EMBEDDINGS)
+      await exec(tx, rlsSql(s, [...TENANT_TABLES, ...(embeds ? ['embeddings'] : [])]))
       await record(tx, s, 'row_level_security')
     }
   })

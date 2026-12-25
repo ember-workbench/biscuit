@@ -570,6 +570,29 @@ for (const spec of backends()) {
         ])
       })
 
+      it('stores half of a surrogate pair and a key with a NUL', async () => {
+        const { store } = await owner()
+        const connection = await connect(store, 'tenant-a')
+        // A service that cuts a text at a fixed length can cut an emoji in two.
+        const half = 'cut \ud83d'
+        const bad = note('1', half, `${half}\ude80 and \ude80`, {
+          data: { [`a\u0000b`]: half, list: [{ [`\ud83d`]: 1 }] },
+        })
+        await store.applyChanges(connection, [bad, note('2', 'good', 'good')])
+        const record = await store.getRecord('tenant-a', {
+          connector: 'github',
+          type: 'note',
+          id: '1',
+        })
+        expect(record).toMatchObject({
+          title: 'cut \ufffd',
+          text: 'cut \ud83d\ude80 and \ufffd',
+          data: { ab: 'cut \ufffd', list: [{ '\ufffd': 1 }] },
+        })
+        const { records } = await store.query('tenant-a', { search: '\u0000good' }, {})
+        expect(records.map(item => item.id)).toEqual(['2'])
+      })
+
       it('does not write a row for an upsert that changes nothing', async () => {
         const { store, schema } = await owner()
         const connection = await connect(store, 't1')
@@ -620,6 +643,14 @@ for (const spec of backends()) {
     })
 
     describe('approvals', () => {
+      it('gives the code INVALID to an approval state that is not one', async () => {
+        const { store } = await owner()
+        for (const state of ['done', 'constructor']) {
+          const patch = store.updateApproval('tenant-a', 'a', { state: state as never })
+          expect(await codeOf(patch), state).toBe('INVALID')
+        }
+      })
+
       it('gives the code APPROVAL_STATE to a second approve, and NOT_FOUND to an unknown id', async () => {
         const { store } = await owner()
         await store.createApproval({
