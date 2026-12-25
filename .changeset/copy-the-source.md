@@ -1,5 +1,5 @@
 ---
-"@biscuit-ts/cli": minor
+'@biscuit-ts/cli': minor
 ---
 
 The new `@biscuit-ts/cli` package has the `biscuit` command. It copies the source of a Biscuit

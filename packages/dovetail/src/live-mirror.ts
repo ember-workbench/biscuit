@@ -64,7 +64,95 @@ type Pending =
 
 const refKey = (tenant: string, ref: RecordRef): string =>
   JSON.stringify([tenant, ref.connector, ref.type, ref.id])
+const connectorKey = (tenant: string, connector: string): string =>
+  JSON.stringify([tenant, connector])
 const resourceKey = (ref: ResourceIdentifier): string => JSON.stringify([ref.type, ref.id])
+const holderKey = (room: string, ref: ResourceIdentifier): string =>
+  JSON.stringify([room, ref.type, ref.id])
+
+const limitsOf = (options: LiveMirrorOptions) => ({
+  debounceMs: options.debounceMs ?? 50,
+  maxBatch: Math.max(1, options.maxBatch ?? 200),
+  maxBatchBytes: options.maxBatchBytes ?? 256_000,
+  rememberMax: options.remember ?? 50_000,
+})
+
+/** Where a record went: the rooms, and the resources in each room. */
+interface Sent {
+  readonly rooms: string[]
+  readonly refs: ResourceIdentifier[]
+}
+
+/** The rooms of a record, each one time. */
+function roomsOf(
+  { room }: LiveMirrorOptions,
+  record: StoredRecord,
+  tenant: string,
+  connection: Connection,
+): string[] {
+  const made = room
+    ? room(record, tenant, connection)
+    : roomName(tenant, record.connector, record.scope)
+  return [...new Set(isString(made) ? [made] : made)]
+}
+
+function resourcesOf({ resource }: LiveMirrorOptions, record: StoredRecord): JsonApiResource[] {
+  const mapped = resource ? resource(record) : defaultResources(record)
+  return isArray(mapped) ? [...(mapped as readonly JsonApiResource[])] : [mapped as JsonApiResource]
+}
+
+/**
+ * The resources that a client must drop. A record that moved to another scope leaves its old
+ * rooms. A resource that the mapping does not make any more leaves each room.
+ */
+function leftBehind(
+  before: Sent | undefined,
+  now: Sent,
+): { room: string; ref: ResourceIdentifier }[] {
+  if (!before) return []
+  const kept = new Set(now.refs.map(resourceKey))
+  return before.rooms.flatMap(room =>
+    before.refs
+      .filter(ref => !now.rooms.includes(room) || !kept.has(resourceKey(ref)))
+      .map(ref => ({ room, ref })),
+  )
+}
+
+/**
+ * How many remembered records make a resource in a room. Only for a `resource` option: a default
+ * resource belongs to one record.
+ */
+function holderCounts({ resource }: LiveMirrorOptions) {
+  const counts = new Map<string, number>()
+  const addOne = (key: string, step: 1 | -1): void => {
+    const count = (counts.get(key) ?? 0) + step
+    if (count > 0) counts.set(key, count)
+    else counts.delete(key)
+  }
+  return {
+    add(sent: Sent | undefined, step: 1 | -1): void {
+      if (!sent || !resource) return
+      for (const room of sent.rooms) {
+        for (const ref of sent.refs) addOne(holderKey(room, ref), step)
+      }
+    },
+    has: (room: string, ref: ResourceIdentifier): boolean => counts.has(holderKey(room, ref)),
+  }
+}
+
+/** The default resources of a ref: the native one, and the shared one when the type has it. */
+function defaultRefs(
+  connectors: Biscuit['connectors'],
+  { connector, type, id }: RecordRef,
+): ResourceIdentifier[] {
+  const native = { type: resourceType(connector, type), id }
+  const shared = connectors.get(connector)?.types.find(({ name }) => name === type)?.shared
+  if (!shared) return [native]
+  return [
+    native,
+    { type: sharedResourceType(shared), id: sharedResourceId({ connector, type, id }) },
+  ]
+}
 
 /**
  * Subscribes to `biscuit.onChange`. Each changed record goes to its rooms as a JSON:API upsert,
@@ -76,15 +164,13 @@ export function liveMirror(
   dovetail: DovetailPublisher,
   options: LiveMirrorOptions = {},
 ): LiveMirror {
-  const debounceMs = options.debounceMs ?? 50
-  const maxBatch = Math.max(1, options.maxBatch ?? 200)
-  const maxBatchBytes = options.maxBatchBytes ?? 256_000
-  const rememberMax = options.remember ?? 50_000
+  const { debounceMs, maxBatch, maxBatchBytes, rememberMax } = limitsOf(options)
   const stats = { published: 0, removed: 0, errors: 0 }
   /** Room → resource key → the last op. A later op of one resource replaces the earlier one. */
   const queue = new Map<string, Map<string, Pending>>()
   /** Record → where it went, for the delete. The oldest entry goes first. */
-  const remembered = new Map<string, { rooms: string[]; refs: ResourceIdentifier[] }>()
+  const remembered = new Map<string, Sent>()
+  const holders = holderCounts(options)
   /** Tenant and connector → the rooms that this mirror sent to. */
   const roomsSeen = new Map<string, Set<string>>()
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -108,41 +194,53 @@ export function liveMirror(
     ops.set(key, pending)
   }
 
-  function remember(key: string, rooms: string[], refs: ResourceIdentifier[]): void {
+  function forget(key: string): void {
+    holders.add(remembered.get(key), -1)
     remembered.delete(key)
-    remembered.set(key, { rooms, refs })
+  }
+
+  function remember(key: string, sent: Sent): void {
+    forget(key)
+    remembered.set(key, sent)
+    holders.add(sent, 1)
     while (remembered.size > rememberMax) {
       const oldest = remembered.keys().next().value
       if (oldest === undefined) break
-      remembered.delete(oldest)
+      forget(oldest)
     }
   }
 
+  function seeRooms(key: string, rooms: readonly string[]): void {
+    let seen = roomsSeen.get(key)
+    if (!seen) roomsSeen.set(key, (seen = new Set()))
+    for (const room of rooms) seen.add(room)
+  }
+
   function upsert(record: StoredRecord, tenant: string, connection: Connection): void {
-    const made = options.room
-      ? options.room(record, tenant, connection)
-      : roomName(tenant, record.connector, record.scope)
-    const rooms = [...new Set(isString(made) ? [made] : made)]
-    const mapped = options.resource ? options.resource(record) : defaultResources(record)
-    const resources = isArray(mapped)
-      ? [...(mapped as readonly JsonApiResource[])]
-      : [mapped as JsonApiResource]
+    const rooms = roomsOf(options, record, tenant, connection)
+    const resources = resourcesOf(options, record)
     const key = refKey(tenant, record)
-    const before = remembered.get(key)
-    const refs = resources.map(resource => ({ type: resource.type, id: resource.id }))
+    const sent = { rooms, refs: resources.map(({ type, id }) => ({ type, id })) }
     for (const room of rooms) {
       for (const resource of resources) enqueue(room, { op: 'upsert', resource })
     }
-    // A record that moved to another scope leaves its old rooms.
-    for (const room of before?.rooms ?? []) {
-      if (rooms.includes(room)) continue
-      for (const ref of before?.refs ?? []) enqueue(room, { op: 'delete', ref })
+    const before = remembered.get(key)
+    remember(key, sent)
+    for (const { room, ref } of leftBehind(before, sent)) {
+      // Another record of the room can make the same resource, for example an assignee.
+      if (rooms.includes(room) && holders.has(room, ref)) continue
+      enqueue(room, { op: 'delete', ref })
     }
-    remember(key, rooms, refs)
-    const seenKey = JSON.stringify([tenant, record.connector])
-    let seen = roomsSeen.get(seenKey)
-    if (!seen) roomsSeen.set(seenKey, (seen = new Set()))
-    for (const room of rooms) seen.add(room)
+    seeRooms(connectorKey(tenant, record.connector), rooms)
+  }
+
+  /** The rooms of a delete that has no scope, or that a `room` option of the host app maps. */
+  function knownRooms(known: Sent | undefined, tenant: string, connector: string): string[] {
+    if (known) return known.rooms
+    // With no memory of the record (after a restart), the delete goes to each room of the
+    // connector that this mirror knows.
+    const seen = roomsSeen.get(connectorKey(tenant, connector)) ?? []
+    return [...new Set([roomName(tenant, connector), ...seen])]
   }
 
   /**
@@ -152,90 +250,90 @@ export function liveMirror(
   function remove(ref: RecordRef, tenant: string, scoped: boolean, scope?: string): void {
     const key = refKey(tenant, ref)
     const known = remembered.get(key)
-    remembered.delete(key)
-    let rooms: string[]
-    if (scoped && !options.room) {
-      // The rooms this mirror sent the record to are added: they can only be the same room,
-      // or a room that still shows the record.
-      rooms = [...new Set([roomName(tenant, ref.connector, scope), ...(known?.rooms ?? [])])]
-    } else {
-      // No scope in the event (an older runtime), or a `room` option that needs the whole
-      // record. With no memory of the record (after a restart), the delete goes to each room
-      // of the connector that this mirror knows.
-      rooms = known?.rooms ?? [
-        ...new Set([
-          roomName(tenant, ref.connector),
-          ...(roomsSeen.get(JSON.stringify([tenant, ref.connector])) ?? []),
-        ]),
-      ]
-    }
-    let refs = known?.refs
-    if (!refs) {
-      refs = [{ type: resourceType(ref.connector, ref.type), id: ref.id }]
-      const shared = biscuit.connectors
-        .get(ref.connector)
-        ?.types.find(type => type.name === ref.type)?.shared
-      if (shared) refs.push({ type: sharedResourceType(shared), id: sharedResourceId(ref) })
-    }
+    forget(key)
+    // The rooms this mirror sent the record to are added to the room of the scope: they can
+    // only be the same room, or a room that still shows the record.
+    const rooms =
+      scoped && !options.room
+        ? new Set([roomName(tenant, ref.connector, scope), ...(known?.rooms ?? [])])
+        : knownRooms(known, tenant, ref.connector)
+    const refs = known ? known.refs : defaultRefs(biscuit.connectors, ref)
     for (const room of rooms)
       for (const target of refs) enqueue(room, { op: 'delete', ref: target })
+  }
+
+  /** One `publish`. It gives the error of Dovetail, and does not throw. */
+  function tryPublish(room: string, data: JsonApiResource[]): { error: unknown } | undefined {
+    try {
+      dovetail.publish(room, { data })
+      stats.published += data.length
+      return undefined
+    } catch (error) {
+      return { error }
+    }
+  }
+
+  function publish(room: string, data: JsonApiResource[]): void {
+    if (data.length === 0) return
+    const failed = tryPublish(room, data)
+    if (!failed) return
+    if (data.length === 1) return report(failed.error, { phase: 'publish', room })
+    // One bad resource must not hold back the rest of the batch: send each alone.
+    for (const resource of data) publish(room, [resource])
+  }
+
+  function removeOne(room: string, ref: ResourceIdentifier): void {
+    try {
+      dovetail.remove(room, ref)
+      stats.removed += 1
+    } catch (error) {
+      report(error, { phase: 'remove', room })
+    }
+  }
+
+  /** The JSON characters of a resource. `undefined`, with a report, when it is not JSON. */
+  function sizeOf(room: string, resource: JsonApiResource): number | undefined {
+    try {
+      return JSON.stringify(resource).length
+    } catch (error) {
+      // A mapping of the host app made it. `send` runs in a timer, so a throw ends the process.
+      report(error, { phase: 'publish', room })
+      return undefined
+    }
+  }
+
+  function sendRoom(room: string, ops: Iterable<Pending>): void {
+    let resources: JsonApiResource[] = []
+    let bytes = 0
+    const publishBatch = (): void => {
+      const data = resources
+      resources = []
+      bytes = 0
+      publish(room, data)
+    }
+    const add = (resource: JsonApiResource): void => {
+      const size = sizeOf(room, resource)
+      if (size === undefined) return
+      const isFull = resources.length >= maxBatch || bytes + size > maxBatchBytes
+      if (isFull) publishBatch()
+      resources.push(resource)
+      bytes += size
+    }
+    for (const pending of ops) {
+      if (pending.op === 'upsert') add(pending.resource)
+      else {
+        // Keep the order of the feed: what waits goes before the delete.
+        publishBatch()
+        removeOne(room, pending.ref)
+      }
+    }
+    publishBatch()
   }
 
   function send(): void {
     const batch = [...queue]
     queue.clear()
-    for (const [room, ops] of batch) {
-      let resources: JsonApiResource[] = []
-      let bytes = 0
-      const publish = (): void => {
-        if (resources.length === 0) return
-        const data = resources
-        resources = []
-        bytes = 0
-        try {
-          dovetail.publish(room, { data })
-          stats.published += data.length
-          return
-        } catch (error) {
-          if (data.length === 1) {
-            report(error, { phase: 'publish', room })
-            return
-          }
-        }
-        // One bad resource must not hold back the rest of the batch: send each alone.
-        for (const resource of data) {
-          try {
-            dovetail.publish(room, { data: [resource] })
-            stats.published += 1
-          } catch (error) {
-            report(error, { phase: 'publish', room })
-          }
-        }
-      }
-      for (const pending of ops.values()) {
-        if (pending.op === 'delete') {
-          // Keep the order of the feed: what waits goes before the delete.
-          publish()
-          try {
-            dovetail.remove(room, pending.ref)
-            stats.removed += 1
-          } catch (error) {
-            report(error, { phase: 'remove', room })
-          }
-          continue
-        }
-        const size = JSON.stringify(pending.resource).length
-        if (
-          resources.length >= maxBatch ||
-          (resources.length > 0 && bytes + size > maxBatchBytes)
-        ) {
-          publish()
-        }
-        resources.push(pending.resource)
-        bytes += size
-      }
-      publish()
-    }
+    for (const [room, ops] of batch) sendRoom(room, ops.values())
   }
 
   function schedule(): void {
@@ -254,25 +352,32 @@ export function liveMirror(
     ;(timer as { unref?: () => void }).unref?.()
   }
 
+  function clearTimer(): void {
+    if (timer !== undefined) clearTimeout(timer)
+    timer = undefined
+  }
+
+  /** Runs one step for a record or a ref. A failure is reported, and the next one runs. */
+  function mapOne(tenant: string, ref: RecordRef, step: () => void): void {
+    try {
+      step()
+    } catch (error) {
+      report(error, { phase: 'map', tenant, ref })
+    }
+  }
+
   const off = biscuit.onChange(({ tenant, connection, records, deleted, removed }) => {
     if (stopped) return
     for (const record of records) {
-      try {
-        upsert(record, tenant, connection)
-      } catch (error) {
-        const { connector, type, id } = record
-        report(error, { phase: 'map', tenant, ref: { connector, type, id } })
-      }
+      const { connector, type, id } = record
+      mapOne(tenant, { connector, type, id }, () => upsert(record, tenant, connection))
     }
-    const scopes = new Map<string, string | undefined>()
-    for (const entry of removed ?? []) scopes.set(refKey(tenant, entry.ref), entry.scope)
+    const scopes = new Map((removed ?? []).map(({ ref, scope }) => [refKey(tenant, ref), scope]))
     for (const ref of deleted) {
-      try {
+      mapOne(tenant, ref, () => {
         const key = refKey(tenant, ref)
         remove(ref, tenant, scopes.has(key), scopes.get(key))
-      } catch (error) {
-        report(error, { phase: 'map', tenant, ref })
-      }
+      })
     }
     try {
       schedule()
@@ -284,15 +389,13 @@ export function liveMirror(
   return {
     stats,
     async flush() {
-      if (timer !== undefined) clearTimeout(timer)
-      timer = undefined
+      clearTimer()
       send()
     },
     stop() {
       stopped = true
       off()
-      if (timer !== undefined) clearTimeout(timer)
-      timer = undefined
+      clearTimer()
       queue.clear()
     },
   }

@@ -29,6 +29,21 @@ export interface AuthorizeRoomOptions<U> {
   readonly onError?: (error: unknown) => void
 }
 
+/** A room holds the records of each connection of the connector. So each must be visible. */
+function connectionsCover(connections: unknown, connectionIds: readonly string[]): boolean {
+  if (connections === undefined) return true
+  if (!isArray(connections) || connectionIds.length === 0) return false
+  return connectionIds.every(id => connections.includes(id))
+}
+
+function scopesCover(scopes: unknown, room: RoomParts): boolean {
+  if (scopes === undefined) return true
+  if (!isPlainObject(scopes)) return false
+  const allowed = Object.hasOwn(scopes, room.connector) ? scopes[room.connector] : undefined
+  if (allowed === 'all') return true
+  return isArray(allowed) && room.scope !== undefined && allowed.includes(room.scope)
+}
+
 /** `true` when the visibility shows each record of the room. */
 export function visibilityCovers(
   visibility: Visibility,
@@ -37,17 +52,58 @@ export function visibilityCovers(
 ): boolean {
   if (!isPlainObject(visibility)) return false
   const { connections, scopes } = visibility
-  if (connections !== undefined) {
-    // A room holds the records of each connection of the connector. So each must be visible.
-    if (!isArray(connections) || connectionIds.length === 0) return false
-    if (!connectionIds.every(id => connections.includes(id))) return false
+  return connectionsCover(connections, connectionIds) && scopesCover(scopes, room)
+}
+
+type RoomRuntime = Pick<Biscuit, 'mode' | 'store' | 'connectors'> &
+  Partial<Pick<Biscuit, 'visibility'>>
+
+/** `true` for a caller of the tenant of the room. */
+const isOfTenant = (caller: Caller | undefined, tenant: string): caller is Caller =>
+  isString(caller?.tenant) && caller.tenant.trim() !== '' && caller.tenant === tenant
+
+/** What the policy shows the caller of the connector. */
+async function visibilityFor<U>(
+  biscuit: RoomRuntime,
+  { policy }: AuthorizeRoomOptions<U>,
+  connector: string,
+  caller: Caller,
+): Promise<Visibility | 'refuse'> {
+  const query = { connectors: [connector] }
+  if (policy) return policy.filterQuery(query, caller)
+  // A runtime object with no `visibility` (an older one, or a partial fake).
+  if (!biscuit.visibility) return biscuit.mode === 'development' ? {} : 'refuse'
+  try {
+    return await biscuit.visibility(query, caller)
+  } catch (error) {
+    // A refusal of the policy, or no policy: a plain "no", not a fault to report.
+    if (isBiscuitError(error, 'REFUSED') || isBiscuitError(error, 'NO_POLICY')) return 'refuse'
+    throw error
   }
-  if (scopes === undefined) return true
-  if (!isPlainObject(scopes)) return false
-  const allowed = Object.hasOwn(scopes, room.connector) ? scopes[room.connector] : undefined
-  if (allowed === 'all') return true
-  if (!isArray(allowed) || room.scope === undefined) return false
-  return allowed.includes(room.scope)
+}
+
+/** The ids of the connections of the connector, but the removed ones. */
+async function connectionIdsOf(biscuit: RoomRuntime, { tenant, connector }: RoomParts) {
+  const connections = await biscuit.store.listConnections(tenant, { connector })
+  return connections
+    .filter(connection => connection.status !== 'removed')
+    .map(connection => connection.id)
+}
+
+async function canJoin<U>(
+  biscuit: RoomRuntime,
+  options: AuthorizeRoomOptions<U>,
+  user: U,
+  room: string,
+): Promise<boolean> {
+  const parts = parseRoomName(room)
+  if (!parts || !biscuit.connectors.has(parts.connector)) return false
+  const caller = await options.caller(user)
+  if (!isOfTenant(caller, parts.tenant)) return false
+  const visibility = await visibilityFor(biscuit, options, parts.connector, caller)
+  if (visibility === 'refuse' || !isPlainObject(visibility)) return false
+  const ids = visibility.connections === undefined ? [] : await connectionIdsOf(biscuit, parts)
+  return visibilityCovers(visibility, parts, ids)
 }
 
 /**
@@ -60,50 +116,14 @@ export function visibilityCovers(
  * - Each doubt and each error is a refusal.
  */
 export function authorizeRoom<U = { id: string }>(
-  biscuit: Pick<Biscuit, 'mode' | 'store' | 'connectors'> & Partial<Pick<Biscuit, 'visibility'>>,
+  biscuit: RoomRuntime,
   options: AuthorizeRoomOptions<U>,
 ): (user: U | null, room: string, action: RoomAction) => Promise<boolean> {
   return async (user, room, action) => {
     try {
-      if (!isBiscuitRoom(room)) {
-        return options.otherRooms ? (await options.otherRooms(user, room, action)) === true : false
-      }
-      if (action !== 'join') return false
-      if (user === null || user === undefined) return false
-      const parts = parseRoomName(room)
-      if (!parts || !biscuit.connectors.has(parts.connector)) return false
-      const caller = await options.caller(user)
-      if (!caller || !isString(caller.tenant) || caller.tenant.trim() === '') return false
-      if (caller.tenant !== parts.tenant) return false
-
-      const query = { connectors: [parts.connector] }
-      let visibility: Visibility | 'refuse'
-      if (options.policy) {
-        visibility = await options.policy.filterQuery(query, caller)
-      } else if (biscuit.visibility) {
-        try {
-          visibility = await biscuit.visibility(query, caller)
-        } catch (error) {
-          // A refusal of the policy, or no policy: a plain "no", not a fault to report.
-          if (isBiscuitError(error, 'REFUSED') || isBiscuitError(error, 'NO_POLICY')) return false
-          throw error
-        }
-      } else {
-        // A runtime object with no `visibility` (an older one, or a partial fake).
-        return biscuit.mode === 'development'
-      }
-      if (visibility === 'refuse' || !isPlainObject(visibility)) return false
-      const connections =
-        visibility.connections === undefined
-          ? []
-          : await biscuit.store.listConnections(parts.tenant, { connector: parts.connector })
-      return visibilityCovers(
-        visibility,
-        parts,
-        connections
-          .filter(connection => connection.status !== 'removed')
-          .map(connection => connection.id),
-      )
+      if (!isBiscuitRoom(room)) return (await options.otherRooms?.(user, room, action)) === true
+      if (action !== 'join' || user === null || user === undefined) return false
+      return await canJoin(biscuit, options, user, room)
     } catch (error) {
       try {
         options.onError?.(error)

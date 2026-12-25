@@ -116,6 +116,9 @@ It subscribes with `biscuit.onChange`.
   change event names the scope the record had (`removed`). So a delete finds its room also
   after a restart, and it does not go to a sibling room.
 - **A scope change.** A record that moves to another room is removed from its old room.
+- **A resource that is gone.** When `resource` does not make a resource of a record any more, the
+  resource gets a `remove`. It stays when another record of the room makes it. The mirror knows
+  this from its memory (`remember`).
 - **Errors.** The listener never throws and never waits for Dovetail. So a failure here cannot
   fail a sync. `onError` gets each failure. When a batch fails, each resource is sent alone, so
   one bad resource does not stop the others.
