@@ -130,41 +130,51 @@ export function biscuitHandler(
     return fetchRefs(refsOf(records).filter(ref => !have.has(resourceId(ref))))
   }
 
+  async function recordList(refs: readonly RecordRef[]): Promise<JsonApiDocument> {
+    const records = await fetchRefs(refs)
+    // The order of the refs, not the order of the answers.
+    const order = new Map(refs.map((ref, at) => [resourceId(ref), at]))
+    records.sort((a, b) => (order.get(resourceId(a)) ?? 0) - (order.get(resourceId(b)) ?? 0))
+    return toDocument({ records }, { sharedTypeOf })
+  }
+
+  async function oneRecord(
+    ref: RecordRef,
+    { view, include }: RequestOptions,
+  ): Promise<JsonApiDocument<JsonApiResource>> {
+    const record = await client.records.get(ref)
+    if (!record) throw new RecordNotFoundError(ref)
+    index.learn(record)
+    const more = include ? await related([record]) : []
+    const data = toResource(record, { sharedTypeOf, ...(view ? { view } : {}) })
+    if (!data) throw new RecordNotFoundError(ref)
+    const { included } = toDocument({ records: [] }, { sharedTypeOf, included: more })
+    return { data, ...(included ? { included } : {}) }
+  }
+
+  async function queryPage(query: Query, options: RequestOptions): Promise<JsonApiDocument> {
+    const page = await client.query(query)
+    for (const record of page.records) index.learn(record)
+    const included = options.include ? await related(page.records) : []
+    const view = options.view ?? (query.shared === true ? 'shared' : 'native')
+    const document = toDocument(page, { sharedTypeOf, view, included })
+    if (page.cursor === undefined) return document
+    return { ...document, links: { next: queryUrl({ ...query, cursor: page.cursor }, options) } }
+  }
+
   async function answer(
     parsed: ParsedRequest,
   ): Promise<JsonApiDocument | JsonApiDocument<JsonApiResource>> {
-    if (parsed.kind === 'links') {
-      return { data: (await client.records.links(parsed.ref)).map(linkResource) }
+    switch (parsed.kind) {
+      case 'links':
+        return { data: (await client.records.links(parsed.ref)).map(linkResource) }
+      case 'records':
+        return recordList(parsed.refs)
+      case 'record':
+        return oneRecord(parsed.ref, parsed.options)
+      case 'query':
+        return queryPage(parsed.query, parsed.options)
     }
-    if (parsed.kind === 'records') {
-      const records = await fetchRefs(parsed.refs)
-      // The order of the refs, not the order of the answers.
-      const order = new Map(parsed.refs.map((ref, at) => [resourceId(ref), at]))
-      records.sort((a, b) => (order.get(resourceId(a)) ?? 0) - (order.get(resourceId(b)) ?? 0))
-      return toDocument({ records }, { sharedTypeOf })
-    }
-    if (parsed.kind === 'record') {
-      const record = await client.records.get(parsed.ref)
-      if (!record) throw new RecordNotFoundError(parsed.ref)
-      index.learn(record)
-      const included = parsed.options.include ? await related([record]) : []
-      const view = parsed.options.view
-      const data = toResource(record, { sharedTypeOf, ...(view ? { view } : {}) })
-      if (!data) throw new RecordNotFoundError(parsed.ref)
-      const document = toDocument({ records: [] }, { sharedTypeOf, included })
-      return { data, ...(document.included ? { included: document.included } : {}) }
-    }
-    const page = await client.query(parsed.query)
-    for (const record of page.records) index.learn(record)
-    const included = parsed.options.include ? await related(page.records) : []
-    const view = parsed.options.view ?? (parsed.query.shared === true ? 'shared' : 'native')
-    const document = toDocument(page, { sharedTypeOf, view, included })
-    return page.cursor === undefined
-      ? document
-      : {
-          ...document,
-          links: { next: queryUrl({ ...parsed.query, cursor: page.cursor }, parsed.options) },
-        }
   }
 
   return {
