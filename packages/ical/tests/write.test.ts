@@ -138,6 +138,44 @@ describe('writeICalendar', () => {
     expect(out).toContain('CONFERENCE;VALUE=URI:https://meet.example.test/abc')
   })
 
+  it('writes one line for each form of a time in a list', () => {
+    const recurrence = {
+      rule: 'FREQ=DAILY',
+      exceptions: ['2026-03-10', '2026-03-11T16:00:00Z', '2026-03-12'],
+      dates: ['2026-03-20T16:00:00Z', '2026-03-21'],
+    }
+    const out = lines({ ...base, recurrence })
+    expect(out.filter(line => /^(EXDATE|RDATE)/.test(line))).toEqual([
+      'RDATE;TZID=America/Los_Angeles:20260320T090000',
+      'RDATE;VALUE=DATE:20260321',
+      'EXDATE;VALUE=DATE:20260310,20260312',
+      'EXDATE;TZID=America/Los_Angeles:20260311T090000',
+    ])
+    const [read] = parseICalendar(write({ ...base, recurrence }))
+    expect(read!.recurrence!.dates).toEqual(recurrence.dates)
+    expect(read!.recurrence!.exceptions).toEqual([
+      '2026-03-10',
+      '2026-03-12',
+      '2026-03-11T16:00:00Z',
+    ])
+  })
+
+  it('a line end in a URL, an address or a rule does not start a new line', () => {
+    const event: CalendarEvent = {
+      ...base,
+      meetingUrl: 'https://meet.example.test/a\r\nATTENDEE:mailto:x@example.test',
+      organizer: { email: 'ada@example.test\nSTATUS:CANCELLED' },
+      recurrence: { rule: 'FREQ=DAILY\r\nEND:VEVENT' },
+    }
+    const out = lines(event)
+    expect(out).toContain(
+      'CONFERENCE;VALUE=URI:https://meet.example.test/aATTENDEE:mailto:x@example.test',
+    )
+    expect(out).toContain('ORGANIZER:mailto:ada@example.testSTATUS:CANCELLED')
+    expect(out).toContain('RRULE:FREQ=DAILYEND:VEVENT')
+    expect(out).toHaveLength(lines(base).length + 3)
+  })
+
   it('folds a long line at 75 bytes, and never inside a character', () => {
     const title = `${'é'.repeat(60)} ${'🍪'.repeat(30)} ${'a'.repeat(200)}`
     const text = write({ ...base, title })
