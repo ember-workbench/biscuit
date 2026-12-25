@@ -304,10 +304,13 @@ function isObjectSchema(schema: unknown): schema is Dict & { properties: Dict } 
   return schema['type'] === undefined || schema['type'] === 'object'
 }
 
-/** `true` when there are properties, and no parameter has the name of one. */
+/**
+ * `true` when there are properties, and no parameter has the name of one. `__proto__` is never
+ * free: an assignment of this name sets the prototype of the input, and the property is lost.
+ */
 function isFree(properties: Dict, taken: Readonly<Record<string, unknown>>): boolean {
   const names = Object.keys(properties)
-  return names.length > 0 && !names.some(name => Object.hasOwn(taken, name))
+  return names.length > 0 && !names.some(name => name === '__proto__' || Object.hasOwn(taken, name))
 }
 
 /** `true` when each keyword keeps its meaning at the top level, apart from the `rules`. */
