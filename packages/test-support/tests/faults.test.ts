@@ -49,6 +49,15 @@ describe('fakeService', () => {
     expect((await service.fetch('https://files.test/f/7')).status).toBe(500)
   })
 
+  it.each(['https://files.test/f/a%20b', 'https://files.test/f/é', 'https://files.test/f/50%'])(
+    'fails the path %s, which holds an encoded sign or a bad code',
+    async path => {
+      const service = fakeService({ baseUrl: BASE, strict: false })
+      service.fail({ status: 500, path })
+      expect((await service.fetch(path)).status).toBe(500)
+    },
+  )
+
   it('does not record a GraphQL call with no route when it is not strict', async () => {
     const service = fakeService({ baseUrl: BASE, strict: false })
     const response = await service.fetch(`${BASE}/graphql`, {

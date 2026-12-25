@@ -64,6 +64,10 @@ export function pathMatcher(
 const isAbsolute = (path: string | RegExp): path is string =>
   isString(path) && /^https?:\/\//i.test(path)
 
+/** `URL` encodes the braces of a parameter. Each other sign stays as the request sends it. */
+const withBraces = (pathname: string): string =>
+  pathname.replace(/%7B/gi, '{').replace(/%7D/gi, '}')
+
 const withoutSlash = (pathname: string): string => pathname.replace(/\/+$/, '')
 
 /** The URLs of one fake service: its base URL and its GraphQL endpoint. */
@@ -153,7 +157,7 @@ export function serviceUrls(options: FakeServiceOptions): ServiceUrls {
       const target = new URL(failure.path)
       return (
         target.origin === url.origin &&
-        pathMatcher(decodeURI(target.pathname))(url.pathname) !== undefined
+        pathMatcher(withBraces(target.pathname))(url.pathname) !== undefined
       )
     }
     return underBase(url) && pathMatcher(failure.path)(relativePath(url)) !== undefined
