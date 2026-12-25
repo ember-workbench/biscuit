@@ -53,7 +53,9 @@ function readParts(text: string): RuleText {
 /** The whole number of an item from `low` to `high`. */
 function wholeNumber(item: string, low: number, high: number): number | undefined {
   const value = Number(item)
-  return item !== '' && Number.isInteger(value) && value >= low && value <= high ? value : undefined
+  return item.trim() !== '' && Number.isInteger(value) && value >= low && value <= high
+    ? value
+    : undefined
 }
 
 /** A list of whole numbers from `low` to `high`. */

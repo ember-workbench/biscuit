@@ -8,7 +8,14 @@ const all = (start: string, rule: string, more: string[] = [], to = '2010-01-01T
   days(series(start, rule, more), FROM, to)
 
 describe('a list with an empty value', () => {
-  it.each(['BYHOUR=', 'BYMINUTE=', 'BYSECOND=9,', 'BYHOUR=9,,10'])('refuses %s', part => {
+  it.each([
+    'BYHOUR=',
+    'BYMINUTE=',
+    'BYSECOND=9,',
+    'BYHOUR=9,,10',
+    'BYHOUR=9, ,10',
+    'BYHOUR= ;INTERVAL=1',
+  ])('refuses "%s"', part => {
     expect(() => all('19970902T090000', `FREQ=DAILY;COUNT=2;${part}`)).toThrow(ICalError)
   })
 })
