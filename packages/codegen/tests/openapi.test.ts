@@ -365,7 +365,7 @@ describe('input', () => {
     // An assignment of this name to the input sets its prototype, so the property would go away.
     const schema = JSON.parse(
       '{"type":"object","properties":{"__proto__":{"type":"string"},"name":{"type":"string"}},"required":["__proto__"]}',
-    ) as unknown
+    ) as Doc
     const op = one({ '/a': { post: { requestBody: jsonBody(schema), responses: ok } } })
     expect(op.bodyKey).toBe('body')
     expect(op.params).toEqual({ body: 'body' })
