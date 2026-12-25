@@ -64,6 +64,49 @@ describe('what a client must not keep', () => {
   })
 })
 
+describe('a resource that two records make', () => {
+  // Each issue also gives its assignee.
+  const setupAssignees = (options: LiveMirrorOptions = {}) =>
+    setup({
+      resource: item => [
+        { type: 'x', id: item.id },
+        ...(item.title === undefined ? [] : [{ type: 'user', id: item.title }]),
+      ],
+      ...options,
+    })
+  const to = room('all')
+
+  it('stays while one of the records of the room makes it', () => {
+    const { change, take } = setupAssignees()
+    change({ records: [record('1', { title: 'ann' }), record('2', { title: 'ann' })] })
+    take()
+    change({ records: [record('1', { title: 'bob' })] })
+    expect(take()).toEqual([`+${to} x/1,user/bob`])
+    change({ records: [record('2')] })
+    expect(take()).toEqual([`+${to} x/2`, `-${to} user/ann`])
+  })
+
+  it('does not count another room, or a record that is deleted or forgotten', () => {
+    const { change, take } = setupAssignees()
+    change({ records: [record('1', { title: 'ann' }), record('2', { title: 'ann', scope: 'b' })] })
+    take()
+    change({ records: [record('1')] })
+    expect(take()).toEqual([`+${to} x/1`, `-${to} user/ann`])
+
+    change({ records: [record('1', { title: 'cid' }), record('3', { title: 'cid' })] })
+    change({ deleted: [ref('3')] })
+    take()
+    change({ records: [record('1')] })
+    expect(take()).toEqual([`+${to} x/1`, `-${to} user/cid`])
+
+    const small = setupAssignees({ remember: 1 })
+    small.change({ records: [record('1', { title: 'ann' }), record('2', { title: 'ann' })] })
+    small.take()
+    small.change({ records: [record('2')] })
+    expect(small.take()).toEqual([`+${to} x/2`, `-${to} user/ann`])
+  })
+})
+
 describe('a resource that is not JSON', () => {
   it('reports it, and sends the other resources', () => {
     const { change, take, errors, mirror } = setup({

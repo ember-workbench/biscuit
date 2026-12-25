@@ -67,6 +67,8 @@ const refKey = (tenant: string, ref: RecordRef): string =>
 const connectorKey = (tenant: string, connector: string): string =>
   JSON.stringify([tenant, connector])
 const resourceKey = (ref: ResourceIdentifier): string => JSON.stringify([ref.type, ref.id])
+const holderKey = (room: string, ref: ResourceIdentifier): string =>
+  JSON.stringify([room, ref.type, ref.id])
 
 const limitsOf = (options: LiveMirrorOptions) => ({
   debounceMs: options.debounceMs ?? 50,
@@ -146,6 +148,11 @@ export function liveMirror(
   const queue = new Map<string, Map<string, Pending>>()
   /** Record → where it went, for the delete. The oldest entry goes first. */
   const remembered = new Map<string, Sent>()
+  /**
+   * Room and resource → how many remembered records make it. Only for a `resource` option: a
+   * default resource belongs to one record.
+   */
+  const holders = new Map<string, number>()
   /** Tenant and connector → the rooms that this mirror sent to. */
   const roomsSeen = new Map<string, Set<string>>()
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -169,13 +176,31 @@ export function liveMirror(
     ops.set(key, pending)
   }
 
-  function remember(key: string, sent: Sent): void {
+  function countHolders(sent: Sent | undefined, step: 1 | -1): void {
+    if (!sent || !options.resource) return
+    for (const room of sent.rooms) {
+      for (const ref of sent.refs) {
+        const key = holderKey(room, ref)
+        const count = (holders.get(key) ?? 0) + step
+        if (count > 0) holders.set(key, count)
+        else holders.delete(key)
+      }
+    }
+  }
+
+  function forget(key: string): void {
+    countHolders(remembered.get(key), -1)
     remembered.delete(key)
+  }
+
+  function remember(key: string, sent: Sent): void {
+    forget(key)
     remembered.set(key, sent)
+    countHolders(sent, 1)
     while (remembered.size > rememberMax) {
       const oldest = remembered.keys().next().value
       if (oldest === undefined) break
-      remembered.delete(oldest)
+      forget(oldest)
     }
   }
 
@@ -193,9 +218,13 @@ export function liveMirror(
     for (const room of rooms) {
       for (const resource of resources) enqueue(room, { op: 'upsert', resource })
     }
-    for (const { room, ref } of leftBehind(remembered.get(key), sent))
-      enqueue(room, { op: 'delete', ref })
+    const before = remembered.get(key)
     remember(key, sent)
+    for (const { room, ref } of leftBehind(before, sent)) {
+      // Another record of the room can make the same resource, for example an assignee.
+      if (rooms.includes(room) && holders.has(holderKey(room, ref))) continue
+      enqueue(room, { op: 'delete', ref })
+    }
     seeRooms(connectorKey(tenant, record.connector), rooms)
   }
 
@@ -215,7 +244,7 @@ export function liveMirror(
   function remove(ref: RecordRef, tenant: string, scoped: boolean, scope?: string): void {
     const key = refKey(tenant, ref)
     const known = remembered.get(key)
-    remembered.delete(key)
+    forget(key)
     // The rooms this mirror sent the record to are added to the room of the scope: they can
     // only be the same room, or a room that still shows the record.
     const rooms =
