@@ -166,18 +166,26 @@ export default class BiscuitService extends Service {
     input?: unknown,
     options: { connectionId?: string } = {},
   ): Promise<RunResponse<O>> {
+    const { epochCount } = this
     const result = await waitForPromise(this.client.actions.run<O>(name, input, options))
-    if (result.status === 'pending') this.remember(result.approval)
+    if (result.status === 'pending') this.keep(result.approval, epochCount)
     return result
   }
 
   /** Approves a pending write. The server runs the action for real. */
   async approve(id: string): Promise<Approval> {
-    return this.remember(await waitForPromise(this.client.approvals.approve(id)))
+    const { epochCount } = this
+    return this.keep(await waitForPromise(this.client.approvals.approve(id)), epochCount)
   }
 
   async reject(id: string, reason?: string): Promise<Approval> {
-    return this.remember(await waitForPromise(this.client.approvals.reject(id, reason)))
+    const { epochCount } = this
+    return this.keep(await waitForPromise(this.client.approvals.reject(id, reason)), epochCount)
+  }
+
+  /** Remembers an approval, when the client that gave it is still the client. */
+  private keep(approval: Approval, epochCount: number): Approval {
+    return epochCount === this.epochCount ? this.remember(approval) : approval
   }
 
   /** The newest copy of an approval that this tab has seen. */

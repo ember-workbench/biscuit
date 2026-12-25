@@ -649,6 +649,57 @@ module('resources', function (hooks) {
     assert.strictEqual(service.actionMeta(waiting.action)?.title, 'Second')
   })
 
+  test('configure: a new client does not show the values of the last one', async function (assert) {
+    const failed = new Error('Not permitted.')
+    const first = {
+      approvals: { list: async () => [approval({ id: 'first' })] },
+      query: async () => ({ records: [stored({ id: '1' })] }),
+    } as unknown as BiscuitClient
+    const second = {
+      approvals: { list: () => Promise.reject(failed) },
+      query: () => Promise.reject(failed),
+    } as unknown as BiscuitClient
+    const service = biscuitService()
+    service.configure({ client: first })
+    const list = approvals(holder(this))
+    const issues = query(holder(this), () => ({ type: 'issue' }))
+    void list.approvals
+    void issues.records
+    await settled()
+    assert.strictEqual(list.approvals.length, 1)
+    assert.strictEqual(issues.records.length, 1)
+
+    service.configure({ client: second })
+    assert.deepEqual(list.approvals, [], 'while the new list loads')
+    assert.deepEqual(issues.records, [], 'while the new query runs')
+    await settled()
+    assert.deepEqual(list.approvals, [], 'after an error of the new client')
+    assert.deepEqual(issues.records, [], 'after an error of the new client')
+    assert.strictEqual(list.error, failed)
+  })
+
+  test('configure: an answer of the last client that comes late is not kept', async function (assert) {
+    const slow = gate()
+    const late = approval({ id: 'late' })
+    const answer = async (value: unknown) => {
+      await slow.wait
+      return value
+    }
+    const first = {
+      approvals: { approve: () => answer(late), reject: () => answer(late) },
+      actions: { run: () => answer({ status: 'pending', approval: late }) },
+    } as unknown as BiscuitClient
+    const service = biscuitService()
+    service.configure({ client: first })
+    const requests = [service.approve('late'), service.reject('late'), service.run('a.b')]
+
+    service.configure({ client: first })
+    slow.open()
+    await Promise.all(requests)
+
+    assert.deepEqual(service.seenApprovals, [])
+  })
+
   test('live: a record resource follows an upsert and a remove of its record', async function (assert) {
     const live = new FakeLive()
     biscuitService().configure({ baseUrl: '/biscuit', live })

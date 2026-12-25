@@ -41,7 +41,7 @@ export interface LiveHooks<I, V> {
 interface Settled<V> {
   /** The request that gave this answer. */
   readonly key: string | undefined
-  /** The input of that request. */
+  /** The input of that request, and the client that it went to. */
   readonly inputKey: string | undefined
   readonly value: V | undefined
   readonly error: Error | undefined
@@ -87,13 +87,14 @@ export class Remote<I, V> {
     this.live = live
     this.cache = createCache((): Current<I> => {
       const input = thunk()
-      const inputKey = stableKey(input)
+      // With the epoch: a value of the last client is not a value of this one.
+      const inputKey = `${service.epoch}:${stableKey(input)}`
       const rooms =
         input === undefined || !this.live || !service.live ? [] : (this.live.rooms(input) ?? [])
       return {
         input,
         inputKey,
-        key: `${service.epoch}:${this.reloads}:${inputKey}`,
+        key: `${this.reloads}:${inputKey}`,
         rooms: [...new Set(rooms)].sort(),
       }
     })
