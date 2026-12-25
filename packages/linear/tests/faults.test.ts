@@ -7,8 +7,11 @@ it('gives no change for a webhook type that is a member of each object', () => {
   expect(webhookChanges({ type: 'constructor', action: 'create', data: { id: '1' } })).toEqual([])
 })
 
-it('reads the whole history when `backfillDays` goes before the first date', async () => {
-  const h = await harness(linear, { routes, settings: { backfillDays: 1e12 } })
+it.each([
+  ['the first date', 1e12],
+  ['the year 0', 1e6],
+])('reads the whole history when `backfillDays` goes before %s', async (_name, backfillDays) => {
+  const h = await harness(linear, { routes, settings: { backfillDays } })
   const run = await h.sync('issues', { apply: false })
   expect(run.done).toBe(true)
   expect(h.service.requests[0]?.graphql?.variables).not.toHaveProperty('filter')
