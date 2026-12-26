@@ -1,5 +1,5 @@
 {
-  "slug": null,
+  "slug": "biscuit",
   "name": "Biscuit",
   "logo": "logo.svg",
   "links": [
@@ -8,5 +8,15 @@
     ["llms.txt", "llms.txt"],
     ["Contributing", "https://github.com/ember-workbench/biscuit/blob/main/CONTRIBUTING.md"]
   ],
-  "targets": [{ "type": "html", "root": "docs/site", "pages": ["index.html"] }]
+  "targets": [
+    { "type": "html", "root": "docs/site", "pages": ["index.html"] },
+    {
+      "type": "gts",
+      "file": "docs-app/app/components/workbench-footer.gts",
+      "base": "https://ember-workbench.dev/biscuit/",
+      "css": "docs-app/app/styles/workbench-footer.css",
+      "header": "docs-app/app/components/workbench-header.gts"
+    }
+  ],
+  "header": true
 }

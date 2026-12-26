@@ -3,7 +3,7 @@ import config from 'docs-app/config/environment'
 
 declare global {
   interface Window {
-    Prism?: { highlightAll(): void }
+    Prism?: { highlightAll(): void; highlightElement(element: Element): void }
   }
 }
 

@@ -9,8 +9,6 @@ const footer = html.match(/<footer[\s\S]*?<\/footer>/)?.[0] ?? ''
 const top = html.slice(0, html.indexOf('<main'))
 
 describe('docs/site Ember Workbench badge', () => {
-  // Biscuit is not in family.json yet, so the kit writes "More from". When the family has the
-  // tool (docs/site/README.md), set the slug in workbench-footer.json: the text becomes "Part of".
   it('links the footer to the Workbench page with an absolute URL', () => {
     assert.match(
       footer,
@@ -22,8 +20,8 @@ describe('docs/site Ember Workbench badge', () => {
     assert.match(footer, /<img\s+src="https:\/\/ember-workbench\.dev\/images\/logo\.svg"\s+alt=""/)
   })
 
-  it('shows the gem one time above the content: in the bar', () => {
-    assert.equal(top.match(/logo\.svg/g)?.length, 1)
+  it('shows the gem of Biscuit one time above the content: in the header', () => {
+    assert.equal(top.match(/src="logo\.svg"/g)?.length, 1)
   })
 })
 

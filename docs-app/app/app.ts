@@ -8,14 +8,9 @@ import '@ember-joinery/ember/tokens.css'
 import '@ember-joinery/ember/joinery.css'
 // The optional stylesheet of the Biscuit components.
 import '@biscuit-ts/ember/styles/biscuit.css'
-import './styles/workbench-footer.css'
 import './styles/guide.css'
-
-// Joinery's dark tokens hang on a `.dark` class; Pico follows the OS scheme, so follow it too.
-const dark = window.matchMedia('(prefers-color-scheme: dark)')
-const syncDark = () => document.documentElement.classList.toggle('dark', dark.matches)
-syncDark()
-dark.addEventListener('change', syncDark)
+import './styles/workbench-footer.css'
+import './styles/workbench-guide.css'
 
 export default class App extends Application {
   modulePrefix = config.modulePrefix

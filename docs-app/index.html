@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
   <head>
     <script>
       if (location.hostname === 'joegaudet.com')
@@ -13,7 +13,7 @@
     <meta charset="utf-8" />
     <title>Biscuit guide</title>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#0b0b14" />
+    <meta name="theme-color" content="#1b1c1e" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
 
@@ -21,21 +21,16 @@
       name="description"
       content="The Biscuit guide: connect an app and its agents to GitHub, Slack, Linear, Notion, Benchdog, Kiln and Lumberyard. Each page has a live example or a typechecked sample."
     />
-    <!-- Pico goes in a layer under Joinery's, so the Joinery parts of the search keep their look. -->
+    <!-- The element defaults of the guide go in a layer under Joinery's, so its parts keep their look. -->
     <style>
-      @layer pico, joinery;
-      @import url('https://cdn.jsdelivr.net/npm/@picocss/pico@2.0.6/css/pico.min.css') layer(pico);
+      @layer guide-base, joinery;
     </style>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
-      href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css"
+      href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400..500&family=Mona+Sans:wght@400..700&display=swap"
     />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap"
-    />
-    <!-- The landing page's stylesheet: one family look, deployed next to guide/. -->
-    <link rel="stylesheet" href="../site.css" />
 
     {{content-for "head"}} {{content-for "head-footer"}}
   </head>
@@ -62,6 +57,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-ruby.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+    <script src="../prism-glimmer.js"></script>
 
     {{content-for "body-footer"}}
   </body>

@@ -72,7 +72,7 @@ const Resources = <template><h2>Resources</h2>
     and
     <code>actions</code>.
   </p>
-  <Example @title="query and links" @source={{resourcesSource}} @language="handlebars">
+  <Example @title="query and links" @source={{resourcesSource}}>
     <ResourcesDemo />
   </Example>
   <ul>
@@ -85,7 +85,7 @@ const Resources = <template><h2>Resources</h2>
 
 const Connect = <template><h2><code>&lt;BiscuitConnect&gt;</code></h2>
   <p>The connect flow. It lists each connector with its ways to connect and its connections.</p>
-  <Example @title="BiscuitConnect" @source={{connectSource}} @language="handlebars">
+  <Example @title="BiscuitConnect" @source={{connectSource}}>
     <ConnectDemo />
   </Example>
   <ul>
@@ -108,7 +108,7 @@ const Connect = <template><h2><code>&lt;BiscuitConnect&gt;</code></h2>
 
 const SyncStatus = <template><h2><code>&lt;BiscuitSyncStatus&gt;</code></h2>
   <p>The sync status panel of one connection. It reads <code>GET /connections/:id</code>.</p>
-  <Example @title="BiscuitSyncStatus" @source={{syncSource}} @language="handlebars">
+  <Example @title="BiscuitSyncStatus" @source={{syncSource}}>
     <SyncStatusDemo />
   </Example>
   <ul>
@@ -127,7 +127,7 @@ const Approvals = <template><h2><code>&lt;BiscuitApprovalCard&gt;</code> and <co
     One write that waits for a person. The card shows the action, the risk, the connection, who
     asked, and the full input as plain text.
   </p>
-  <Example @title="BiscuitApprovals" @source={{approvalsSource}} @language="handlebars">
+  <Example @title="BiscuitApprovals" @source={{approvalsSource}}>
     <ApprovalsDemo />
   </Example>
   <ul>
@@ -144,7 +144,7 @@ const DisplayComponents = <template><h2>The display components</h2>
     <code>&lt;BiscuitRecord @record&gt;</code>
     picks the view from the shared type of a record. The search example above uses it.
   </p>
-  <Example @title="The views of the shared types" @source={{recordsSource}} @language="handlebars">
+  <Example @title="The views of the shared types" @source={{recordsSource}}>
     <RecordsDemo />
   </Example>
 </template>

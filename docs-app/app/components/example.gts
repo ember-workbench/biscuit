@@ -1,5 +1,6 @@
 // A live example: the demo, and the source it runs (imported ?raw, so it cannot drift).
 import type { TOC } from '@ember/component/template-only'
+import { highlight } from 'docs-app/modifiers/highlight'
 
 export const Example: TOC<{
   Args: { title: string; source: string; language?: string }
@@ -10,7 +11,7 @@ export const Example: TOC<{
     <div class="example-demo">{{yield}}</div>
     <details>
       <summary>Source</summary>
-      <pre tabindex="0"><code class="language-{{if @language @language 'typescript'}}">{{@source}}</code></pre>
+      <pre tabindex="0"><code class="language-{{if @language @language 'typescript'}}" {{highlight}}>{{@source}}</code></pre>
     </details>
   </article>
 </template>
@@ -25,6 +26,6 @@ export const Sample: TOC<{
       <code>{{@file}}</code>
       <small class="sample-tag" data-kind={{if @note "not-run" "typechecked"}}>{{if @note @note "typechecked"}}</small>
     </figcaption>
-    <pre tabindex="0"><code class="language-{{if @language @language 'typescript'}}">{{@source}}</code></pre>
+    <pre tabindex="0"><code class="language-{{if @language @language 'typescript'}}" {{highlight}}>{{@source}}</code></pre>
   </figure>
 </template>

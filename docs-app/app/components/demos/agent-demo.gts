@@ -16,6 +16,7 @@ import type { BiscuitTool, ToolResult } from '@biscuit-ts/tools'
 import type { Backend } from '../../../lib/fake/backend'
 import { SCRIPT } from 'docs-app/demo/script'
 import type { ScriptStep, UiElement } from 'docs-app/demo/script'
+import { highlight } from 'docs-app/modifiers/highlight'
 
 interface Call {
   readonly step: ScriptStep
@@ -68,11 +69,11 @@ const CallItem: TOC<{ Args: { call: Call } }> = <template><li class="demo-call" 
         <div class="demo-io">
           <div>
             <p class="demo-io-label">Input</p>
-            <pre tabindex="0"><code class="language-json">{{@call.input}}</code></pre>
+            <pre tabindex="0"><code class="language-json" {{highlight}}>{{@call.input}}</code></pre>
           </div>
           <div>
             <p class="demo-io-label">Result</p>
-            <pre tabindex="0"><code class="language-json">{{@call.result}}</code></pre>
+            <pre tabindex="0"><code class="language-json" {{highlight}}>{{@call.result}}</code></pre>
           </div>
         </div>
       </li>
