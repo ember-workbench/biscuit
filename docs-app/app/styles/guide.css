@@ -181,6 +181,11 @@
   overflow-wrap: anywhere;
 }
 
+.guide-main :is(h1, h2, h3) > code {
+  padding: 0;
+  background: none;
+}
+
 .guide-main pre {
   margin: 20px 0;
   padding: 18px 22px;
@@ -219,6 +224,12 @@
   border-bottom: 1px solid var(--g-border);
   text-align: left;
   vertical-align: top;
+}
+
+.guide-main caption {
+  padding-bottom: 4px;
+  font-weight: 600;
+  text-align: left;
 }
 
 /* Risk counts of a connector, from app/data/connectors.json. */
@@ -363,8 +374,26 @@
   --biscuit-radius: 8px;
 }
 
-.guide-main .biscuit :is(h3, h4) {
+.guide-main .biscuit :is(h2, h3, h4) {
   margin: 12px 0 4px;
+}
+
+.guide-main .biscuit h2 {
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+
+.guide-main .biscuit :is(ul, ol) {
+  max-width: none;
+  padding: 0;
+  list-style: none;
+}
+
+@media (max-width: 600px) {
+  .guide-main .biscuit-fields__row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
 }
 
 .guide-main .biscuit p {

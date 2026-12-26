@@ -3,6 +3,10 @@
 .skip-link {
   position: absolute;
   left: -999px;
+  font:
+    500 16px/1.4 'Mona Sans',
+    system-ui,
+    sans-serif;
 }
 .skip-link:focus {
   left: 16px;
@@ -26,7 +30,7 @@
   padding-top: 14px;
   font-size: 15px;
 }
-.wb-page .px.more1 {
+.wb-page .more1 {
   padding-top: 20px;
 }
 .wb-page :is(p, figcaption) > a:not(.b1, .b2) {
@@ -77,8 +81,11 @@
 .wb-page main section > .tbl {
   margin-top: 28px;
 }
-.wb-page .tbl td code {
+.wb-page .tbl :is(td code, td:last-child) {
   white-space: nowrap;
+}
+.wb-page .tbl table {
+  min-width: 860px;
 }
 .wb-page .pair {
   display: grid;

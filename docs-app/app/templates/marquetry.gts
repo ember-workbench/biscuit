@@ -65,7 +65,7 @@ const ALiveExample = <template>
     </p>
   </div>
   <FakeApi>
-    <Example @title="Render, with the Biscuit catalog" @source={{source}} @language="handlebars">
+    <Example @title="Render, with the Biscuit catalog" @source={{source}}>
       <MarquetryDemo />
     </Example>
   </FakeApi>

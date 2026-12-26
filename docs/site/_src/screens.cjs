@@ -20,7 +20,7 @@ const work = mkdtempSync(join(tmpdir(), 'biscuit-screens-'))
 async function save(locator, name) {
   // The header and the sidebar of the guide are sticky. They must not cover the element.
   await locator.page().addStyleTag({
-    content: '.guide-header, .guide-sidebar { position: static !important; }',
+    content: '.wb-header, .guide-sidebar { position: static !important; }',
   })
   const png = join(work, `${name}.png`)
   await locator.screenshot({ path: png, animations: 'disabled' })

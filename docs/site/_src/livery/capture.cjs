@@ -17,11 +17,11 @@ const outDir = process.argv[2] ?? join(process.cwd(), 'livery')
 const guide = process.argv[3] ?? 'https://ember-workbench.dev/biscuit/guide/'
 const SCREENS = ['connect', 'links', 'approval', 'approved']
 
-// The CSS that is the same for each livery: hide the guide, reset Pico inside the frame, lay out
+// The CSS that is the same for each livery: hide the guide, reset the guide inside the frame, lay out
 // the frame. Each livery sets the --app-* and --biscuit-* values.
 const BASE_CSS = `
-html { font-size: 16px !important; scroll-padding-top: 0 !important; }
-.guide-header, .guide-sidebar { position: static !important; }
+html { color-scheme: light !important; font-size: 16px !important; scroll-padding-top: 0 !important; }
+.wb-header, .guide-sidebar { position: static !important; }
 body > :not(#livery-app) { display: none !important; }
 body { margin: 0 !important; padding: 0 !important; background: var(--app-bg) !important; }
 #livery-app {
@@ -31,7 +31,7 @@ body { margin: 0 !important; padding: 0 !important; background: var(--app-bg) !i
   background: var(--app-bg); line-height: 1.5; -webkit-font-smoothing: antialiased;
 }
 #livery-app * { box-sizing: border-box; }
-/* :where keeps this reset weaker than the classes of biscuit.css, but later than Pico. */
+/* :where keeps this reset weaker than the classes of biscuit.css, but later than the guide. */
 :where(#livery-app) :is(h1, h2, h3, h4, p, ul, ol, dl, dd, form, label, figure) {
   color: inherit; margin: 0; padding: 0; font-size: inherit; font-weight: inherit; line-height: inherit;
   --pico-typography-spacing-vertical: 0;
@@ -96,7 +96,7 @@ body { margin: 0 !important; padding: 0 !important; background: var(--app-bg) !i
 #livery-app .biscuit-connect__auths { margin-block-start: 0.5rem; }
 #livery-app .biscuit-connect__token { flex-basis: 100%; }
 #livery-app .biscuit-approval { padding: var(--app-panel-pad); margin: 0; box-shadow: var(--app-shadow); }
-/* Pico draws article > header as a grey band with negative margins. */
+/* The header of the card has no band of its own. */
 #livery-app .biscuit-approval > header { margin: 0; padding: 0; background: none; border: 0; border-radius: 0; }
 #livery-app .biscuit-risk { white-space: nowrap; }
 #livery-app .biscuit-approval__title { font-size: 1.2rem; font-weight: 700; }
@@ -235,7 +235,7 @@ async function capture(page, l, screen, work) {
   if (low.length) console.warn(`${l.option}/${screen} low contrast:\n  ${low.join('\n  ')}`)
 
   // No guide chrome may show in the frame.
-  assert.equal(await page.locator('.guide-header').isVisible(), false)
+  assert.equal(await page.locator('.wb-header').isVisible(), false)
   assert.equal(await page.locator('.guide-sidebar').isVisible(), false)
 
   const png = join(work, `screen-${screen}.png`)
