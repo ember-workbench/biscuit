@@ -1,6 +1,6 @@
 {
   "name": "@biscuit-ts/server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The web process of Biscuit: OAuth, webhooks and the action and query API.",
   "keywords": [
     "biscuit",

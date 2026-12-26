@@ -1,6 +1,6 @@
 {
   "name": "@biscuit-ts/ember",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Biscuit in Ember: reactive resources, the connect flow, the sync status panel and the approval card.",
   "keywords": [
     "ember-addon",
