@@ -48,6 +48,9 @@ A release is cut by pushing a tag. Nothing publishes on merge.
 1. PRs that change a published package carry a changeset (`pnpm changeset`). While any are
    pending on `main`, CI keeps a "chore: version packages" PR open with the next version and
    the changelogs.
+   The gem and the Python package have the version of the npm packages. `pnpm changeset version`
+   (`scripts/changeset.mjs`) sets it in their files and their lockfiles. It does not change their
+   changelogs.
 2. Merge that PR.
 3. Tag the merge commit with the new version and push the tag:
 
