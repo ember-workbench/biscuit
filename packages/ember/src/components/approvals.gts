@@ -1,9 +1,9 @@
 // <BiscuitApprovals />: the list of the writes that wait for a person.
 import Component from '@glimmer/component'
-import { on } from '@ember/modifier'
 import type { Approval } from '@biscuit-ts/core'
 import { approvals, type ApprovalsResource } from '../resources.ts'
 import { BiscuitApprovalCard } from './approval-card.gts'
+import { LoadError } from '../load-error.gts'
 
 export interface BiscuitApprovalsSignature {
   Element: HTMLElement
@@ -52,10 +52,7 @@ export class BiscuitApprovals extends Component<BiscuitApprovalsSignature> {
       </h2>
 
       {{#if this.list.error}}
-        <div class="biscuit-state biscuit-state--error" role="alert" data-biscuit-load-error>
-          <p>Could not load the approvals. {{this.list.error.message}}</p>
-          <button type="button" class="biscuit-button" {{on "click" this.reload}}>Try again</button>
-        </div>
+        <LoadError @text="Could not load the approvals." @error={{this.list.error}} @onRetry={{this.reload}} />
       {{else if this.isFirstLoad}}
         <p class="biscuit-state biscuit-state--loading" data-biscuit-loading>Loading approvals…</p>
       {{else if this.list.approvals.length}}

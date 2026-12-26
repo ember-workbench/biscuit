@@ -41,7 +41,7 @@ export interface LiveHooks<I, V> {
 interface Settled<V> {
   /** The request that gave this answer. */
   readonly key: string | undefined
-  /** The input of that request. */
+  /** The input of that request, and the client that it went to. */
   readonly inputKey: string | undefined
   readonly value: V | undefined
   readonly error: Error | undefined
@@ -87,13 +87,14 @@ export class Remote<I, V> {
     this.live = live
     this.cache = createCache((): Current<I> => {
       const input = thunk()
-      const inputKey = stableKey(input)
+      // With the epoch: a value of the last client is not a value of this one.
+      const inputKey = `${service.epoch}:${stableKey(input)}`
       const rooms =
         input === undefined || !this.live || !service.live ? [] : (this.live.rooms(input) ?? [])
       return {
         input,
         inputKey,
-        key: `${service.epoch}:${this.reloads}:${inputKey}`,
+        key: `${this.reloads}:${inputKey}`,
         rooms: [...new Set(rooms)].sort(),
       }
     })
@@ -155,27 +156,30 @@ export class Remote<I, V> {
   }
 
   /**
-   * Runs a follow-up request on the current value (the next page). The result is dropped when
-   * the input changed in the meantime.
+   * Runs a follow-up request on the current value (the next page). `run` gives the change to
+   * make on the latest value, because a live notice can change the value while the request runs.
+   * The result is dropped when the input changed in the meantime.
    */
-  async extend(run: (client: BiscuitClient, input: I, value: V) => Promise<V>): Promise<void> {
-    const current = this.sync()
+  async extend(
+    run: (client: BiscuitClient, input: I, value: V) => Promise<(latest: V) => V>,
+  ): Promise<void> {
+    const { input, key } = this.sync()
     const { settled } = this
-    if (this.extending || current.input === undefined || settled.value === undefined) return
-    if (settled.key !== current.key) return
-    const { input } = current
+    if (this.extending || input === undefined || settled.value === undefined) return
+    if (settled.key !== key) return
     const before = settled.value
     const signal = this.controller?.signal ?? new AbortController().signal
+    /** Writes the answer, when the request that gave the value is still the newest one. */
+    const settle = (change: (latest: Settled<V>) => Partial<Settled<V>>): void => {
+      if (this.settled.key !== key || this.destroyed) return
+      this.settled = { ...this.settled, ...change(this.settled) }
+    }
     this.extending = true
     try {
-      const value = await waitForPromise(run(this.service.clientFor(signal), input, before))
-      if (this.settled.key === settled.key && !this.destroyed) {
-        this.settled = { ...this.settled, value, error: undefined }
-      }
+      const change = await waitForPromise(run(this.service.clientFor(signal), input, before))
+      settle(({ value }) => ({ value: change(value ?? before), error: undefined }))
     } catch (error) {
-      if (this.settled.key === settled.key && !this.destroyed) {
-        this.settled = { ...this.settled, error: toError(error) }
-      }
+      settle(() => ({ error: toError(error) }))
     } finally {
       this.extending = false
     }

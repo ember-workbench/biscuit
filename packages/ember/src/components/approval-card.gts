@@ -1,6 +1,7 @@
 // <BiscuitApprovalCard @approval={{approval}} />: one write that waits for a person (FR-4).
 // It shows what will run, as whom, with which input, and who asked. Approve runs it for real.
 import Component from '@glimmer/component'
+import type { TOC } from '@ember/component/template-only'
 import { tracked } from '@glimmer/tracking'
 import { service } from '@ember/service'
 import { on } from '@ember/modifier'
@@ -36,6 +37,107 @@ const OUTCOMES: Readonly<Record<Approval['state'], string>> = {
   expired: 'Expired. The action did not run.',
   failed: 'Approved, but the action failed.',
 }
+
+/**
+ * What an error of an approve says about the action. Only a 4xx answer proves that the action
+ * did not run. `REFUSED` does not: another person can have approved it first. With a 5xx answer
+ * or no answer, the server can have run the action.
+ */
+function runText(error: unknown): string {
+  const { status, code } = (error ?? {}) as { status?: unknown; code?: unknown }
+  const refused = typeof status === 'number' && status >= 400 && status < 500
+  return refused && code !== 'REFUSED'
+    ? 'The action did not run.'
+    : 'The action can have run: check it before you try again.'
+}
+
+// The indentation of the next templates gives the same white space in the page as when they
+// were in the template of the component below.
+
+/** The risk, with a mark so it does not depend on colour. */
+const RiskBadge: TOC<{ Args: { risk: RiskInfo } }> = <template>
+    <p class="biscuit-risk biscuit-risk--{{@risk.risk}}" data-biscuit-risk-label>
+          {{#if @risk.mark}}<span class="biscuit-risk__mark" aria-hidden="true">{{@risk.mark}}</span>{{/if}}
+          Risk:
+          {{@risk.label}}
+        </p>
+</template>
+
+/** Who asked, as whom it runs, and when. */
+const Facts: TOC<{ Args: { card: BiscuitApprovalCard } }> = <template>
+    <dl class="biscuit-approval__facts">
+        <div class="biscuit-fields__row">
+          <dt>Runs as</dt>
+          <dd data-biscuit-runs-as={{@card.identity}}>{{@card.runsAs}}</dd>
+        </div>
+        <div class="biscuit-fields__row">
+          <dt>Asked by</dt>
+          <dd data-biscuit-asked-by>{{@card.askedBy}}</dd>
+        </div>
+        <div class="biscuit-fields__row">
+          <dt>Asked at</dt>
+          <dd><time datetime={{@card.approval.createdAt}}>{{formatTime @card.approval.createdAt}}</time></dd>
+        </div>
+        {{#if @card.approval.reason}}
+          <div class="biscuit-fields__row">
+            <dt>Note</dt>
+            <dd data-biscuit-reason>{{@card.approval.reason}}</dd>
+          </div>
+        {{/if}}
+      </dl>
+</template>
+
+/** The reason, and the two decisions. */
+const DecideForm: TOC<{ Args: { card: BiscuitApprovalCard } }> = <template>
+    <div class="biscuit-approval__decide">
+          <label class="biscuit-label" for="{{@card.id}}-reason">Reason for a rejection (optional)</label>
+          <input
+            class="biscuit-input"
+            id="{{@card.id}}-reason"
+            type="text"
+            value={{@card.reason}}
+            disabled={{@card.isBusy}}
+            {{on "input" @card.setReason}}
+          />
+          <div class="biscuit-approval__buttons">
+            <button
+              type="button"
+              class="biscuit-button biscuit-button--primary"
+              disabled={{@card.isBusy}}
+              data-biscuit-approve
+              {{on "click" @card.approve}}
+            >Approve and run</button>
+            <button
+              type="button"
+              class="biscuit-button"
+              disabled={{@card.isBusy}}
+              data-biscuit-reject
+              {{on "click" @card.reject}}
+            >Reject</button>
+          </div>
+        </div>
+</template>
+
+/** What came of the decision. */
+const Outcome: TOC<{ Args: { card: BiscuitApprovalCard } }> = <template>
+    <div
+          class="biscuit-approval__outcome biscuit-approval__outcome--{{@card.approval.state}}"
+          tabindex="-1"
+          data-biscuit-outcome={{@card.approval.state}}
+          {{focusWhen @card.decidedHere}}
+        >
+          {{#if @card.approval.decidedBy}}
+            <p data-biscuit-decided-by>Decided by {{@card.approval.decidedBy}}.</p>
+          {{/if}}
+          {{#if @card.approval.error}}
+            <p class="biscuit-error" data-biscuit-outcome-error>Error: {{@card.approval.error}}</p>
+          {{/if}}
+          {{#if @card.resultFields.length}}
+            <h4 class="biscuit-approval__subtitle">Result</h4>
+            <BiscuitFields @fields={{@card.resultFields}} data-biscuit-result />
+          {{/if}}
+        </div>
+</template>
 
 let uid = 0
 
@@ -149,7 +251,7 @@ export class BiscuitApprovalCard extends Component<BiscuitApprovalCardSignature>
     } catch (error) {
       this.error =
         kind === 'approve'
-          ? `Could not approve. The action did not run. ${errorText(error)}`
+          ? `Could not approve. ${runText(error)} ${errorText(error)}`
           : `Could not reject. ${errorText(error)}`
     } finally {
       this.inFlight = false
@@ -173,11 +275,7 @@ export class BiscuitApprovalCard extends Component<BiscuitApprovalCardSignature>
         <h3 class="biscuit-approval__title" id="{{this.id}}-title">
           {{#if (has-block "title")}}{{yield this.approval to="title"}}{{else}}{{this.title}}{{/if}}
         </h3>
-        <p class="biscuit-risk biscuit-risk--{{this.approval.risk}}" data-biscuit-risk-label>
-          {{#if this.risk.mark}}<span class="biscuit-risk__mark" aria-hidden="true">{{this.risk.mark}}</span>{{/if}}
-          Risk:
-          {{this.risk.label}}
-        </p>
+        <RiskBadge @risk={{this.risk}} />
       </header>
 
       <p class="biscuit-approval__action">Action: <code data-biscuit-action>{{this.approval.action}}</code></p>
@@ -191,26 +289,7 @@ export class BiscuitApprovalCard extends Component<BiscuitApprovalCardSignature>
         </p>
       {{/if}}
 
-      <dl class="biscuit-approval__facts">
-        <div class="biscuit-fields__row">
-          <dt>Runs as</dt>
-          <dd data-biscuit-runs-as={{this.identity}}>{{this.runsAs}}</dd>
-        </div>
-        <div class="biscuit-fields__row">
-          <dt>Asked by</dt>
-          <dd data-biscuit-asked-by>{{this.askedBy}}</dd>
-        </div>
-        <div class="biscuit-fields__row">
-          <dt>Asked at</dt>
-          <dd><time datetime={{this.approval.createdAt}}>{{formatTime this.approval.createdAt}}</time></dd>
-        </div>
-        {{#if this.approval.reason}}
-          <div class="biscuit-fields__row">
-            <dt>Note</dt>
-            <dd data-biscuit-reason>{{this.approval.reason}}</dd>
-          </div>
-        {{/if}}
-      </dl>
+      <Facts @card={{this}} />
 
       <h4 class="biscuit-approval__subtitle">Input</h4>
       {{#if (has-block "input")}}
@@ -226,51 +305,9 @@ export class BiscuitApprovalCard extends Component<BiscuitApprovalCardSignature>
 
       {{#if this.isPending}}
         <p class="biscuit-approval__real" data-biscuit-real>{{this.realText}}</p>
-        <div class="biscuit-approval__decide">
-          <label class="biscuit-label" for="{{this.id}}-reason">Reason for a rejection (optional)</label>
-          <input
-            class="biscuit-input"
-            id="{{this.id}}-reason"
-            type="text"
-            value={{this.reason}}
-            disabled={{this.isBusy}}
-            {{on "input" this.setReason}}
-          />
-          <div class="biscuit-approval__buttons">
-            <button
-              type="button"
-              class="biscuit-button biscuit-button--primary"
-              disabled={{this.isBusy}}
-              data-biscuit-approve
-              {{on "click" this.approve}}
-            >Approve and run</button>
-            <button
-              type="button"
-              class="biscuit-button"
-              disabled={{this.isBusy}}
-              data-biscuit-reject
-              {{on "click" this.reject}}
-            >Reject</button>
-          </div>
-        </div>
+        <DecideForm @card={{this}} />
       {{else}}
-        <div
-          class="biscuit-approval__outcome biscuit-approval__outcome--{{this.approval.state}}"
-          tabindex="-1"
-          data-biscuit-outcome={{this.approval.state}}
-          {{focusWhen this.decidedHere}}
-        >
-          {{#if this.approval.decidedBy}}
-            <p data-biscuit-decided-by>Decided by {{this.approval.decidedBy}}.</p>
-          {{/if}}
-          {{#if this.approval.error}}
-            <p class="biscuit-error" data-biscuit-outcome-error>Error: {{this.approval.error}}</p>
-          {{/if}}
-          {{#if this.resultFields.length}}
-            <h4 class="biscuit-approval__subtitle">Result</h4>
-            <BiscuitFields @fields={{this.resultFields}} data-biscuit-result />
-          {{/if}}
-        </div>
+        <Outcome @card={{this}} />
       {{/if}}
     </article>
   </template>

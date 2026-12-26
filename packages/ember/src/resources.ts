@@ -104,14 +104,13 @@ export class QueryResource {
   /** Loads the next page and adds its records. */
   loadMore = (): Promise<void> =>
     this.remote.extend(async (client, query, page) => {
-      if (page.cursor === undefined) return page
+      if (page.cursor === undefined) return latest => latest
       const next = await client.query({ ...query, cursor: page.cursor })
-      const { cursor: _cursor, ...rest } = page
-      return {
-        ...rest,
-        records: [...page.records, ...next.records],
+      return ({ cursor: _cursor, ...latest }) => ({
+        ...latest,
+        records: [...latest.records, ...next.records],
         ...(next.cursor === undefined ? {} : { cursor: next.cursor }),
-      }
+      })
     })
   /** Loads the first page again. */
   reload = (): Promise<void> => this.remote.reload()
@@ -322,7 +321,11 @@ export class ApprovalsResource {
 
   constructor(service: BiscuitService, thunk: () => ApprovalsFilter | undefined) {
     this.service = service
-    this.remote = new Remote(service, thunk, (client, filter) => client.approvals.list(filter))
+    this.remote = new Remote<ApprovalsFilter, readonly Approval[]>(
+      service,
+      thunk,
+      (client, filter) => client.approvals.list(filter),
+    )
   }
 
   /**
@@ -393,13 +396,13 @@ export class ActionsResource {
   }
   loadMore = (): Promise<void> =>
     this.remote.extend(async (client, filter, page) => {
-      if (page.cursor === undefined) return page
+      if (page.cursor === undefined) return latest => latest
       const next = await client.actions.list({ ...filter, cursor: page.cursor })
-      return {
-        actions: [...page.actions, ...next.actions],
+      return latest => ({
+        actions: [...latest.actions, ...next.actions],
         total: next.total,
         ...(next.cursor === undefined ? {} : { cursor: next.cursor }),
-      }
+      })
     })
   reload = (): Promise<void> => this.remote.reload()
   get settled(): Promise<void> {

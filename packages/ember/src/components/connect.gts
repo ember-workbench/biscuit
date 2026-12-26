@@ -1,6 +1,7 @@
 // <BiscuitConnect />: the connect flow (FR-6). It lists each connector with its auth kinds,
 // starts OAuth, takes a pasted token, and shows each connection with Reconnect and Remove.
 import Component from '@glimmer/component'
+import type { TOC } from '@ember/component/template-only'
 import { tracked } from '@glimmer/tracking'
 import { service } from '@ember/service'
 import { on } from '@ember/modifier'
@@ -12,6 +13,7 @@ import { lifecycleAt } from '@biscuit-ts/worker/lifecycle'
 import type BiscuitService from '../services/biscuit.ts'
 import { connectReturn, errorText, kindLabel, safeUrl, statusLabel } from '../format.ts'
 import { focusWhen } from './focus.ts'
+import { LoadError } from '../load-error.gts'
 
 interface AuthView {
   readonly key: string
@@ -70,6 +72,163 @@ export interface BiscuitConnectSignature {
     empty: []
   }
 }
+
+// The indentation of the next templates gives the same white space in the page as when they
+// were in the template of the component below.
+
+/** The question before a connection goes away. */
+const ConfirmRemove: TOC<{ Args: { item: ConnectionView; flow: BiscuitConnect } }> = <template>
+    <div
+                          class="biscuit-confirm"
+                          role="group"
+                          aria-label="Confirm: remove {{@item.label}}"
+                          data-biscuit-confirm
+                        >
+                          <p class="biscuit-confirm__text">
+                            Remove {{@item.label}}? The sync stops and the stored grant is deleted.
+                          </p>
+                          <button
+                            type="button"
+                            class="biscuit-button biscuit-button--danger"
+                            disabled={{@item.isBusy}}
+                            {{on "click" (fn @flow.confirmRemove @item)}}
+                          >Yes, remove</button>
+                          <button
+                            type="button"
+                            class="biscuit-button"
+                            disabled={{@item.isBusy}}
+                            {{focusWhen @item.focusCancel}}
+                            {{on "click" (fn @flow.cancelRemove @item.connection)}}
+                          >Cancel</button>
+                        </div>
+</template>
+
+/** The steps that the status of a connection allows. */
+const ConnectionActions: TOC<{ Args: { entry: ConnectorView; item: ConnectionView; flow: BiscuitConnect } }> = <template>
+    <span class="biscuit-connect__actions">
+                          {{#if @item.canReconnect}}
+                            <button
+                              type="button"
+                              class="biscuit-button biscuit-button--primary"
+                              aria-label="Reconnect {{@item.label}}"
+                              disabled={{@item.isBusy}}
+                              {{on "click" (fn @flow.reconnect @entry.connector @item.connection)}}
+                            >Reconnect</button>
+                          {{/if}}
+                          {{#if @item.canRemove}}
+                            <button
+                              type="button"
+                              class="biscuit-button"
+                              aria-label="Remove {{@item.label}}"
+                              disabled={{@item.isBusy}}
+                              {{focusWhen @item.focusRemove}}
+                              {{on "click" (fn @flow.askRemove @item.connection)}}
+                            >Remove</button>
+                          {{/if}}
+                        </span>
+</template>
+
+/** One connection of a connector. */
+const ConnectionItem: TOC<{ Args: { entry: ConnectorView; item: ConnectionView; flow: BiscuitConnect } }> = <template>
+    <li
+                      class="biscuit-connect__connection"
+                      data-biscuit-connection={{@item.connection.id}}
+                    >
+                      <span class="biscuit-connect__account" data-biscuit-account>{{@item.label}}</span>
+                      <span class="biscuit-kind" data-biscuit-kind={{@item.connection.kind}}>{{@item.kindLabel}}</span>
+                      <span class="biscuit-status" data-biscuit-status={{@item.connection.status}}>{{@item.statusLabel}}</span>
+
+                      {{#if @item.isConfirming}}
+                        <ConfirmRemove @item={{@item}} @flow={{@flow}} />
+                      {{else}}
+                        <ConnectionActions @entry={{@entry}} @item={{@item}} @flow={{@flow}} />
+                      {{/if}}
+                    </li>
+</template>
+
+/** The form for a pasted token. */
+const TokenForm: TOC<{ Args: { entry: ConnectorView; view: AuthView; flow: BiscuitConnect } }> = <template>
+    <form
+                      class="biscuit-connect__token"
+                      aria-label="Connect {{@entry.connector.name}} with a token as a {{@view.kindLabel}}"
+                      data-biscuit-token-form={{@view.auth.kind}}
+                      {{on "submit" (fn @flow.submitToken @entry.connector @view)}}
+                    >
+                      <label class="biscuit-label" for={{@view.inputId}}>{{@view.tokenLabel}}</label>
+                      <input
+                        class="biscuit-input"
+                        id={{@view.inputId}}
+                        name="token"
+                        type="password"
+                        autocomplete="off"
+                        spellcheck="false"
+                        {{focusWhen (@flow.tokenFocus @view)}}
+                      />
+                      <button
+                        type="submit"
+                        class="biscuit-button biscuit-button--primary"
+                        disabled={{@view.isBusy}}
+                      >{{@view.tokenSubmitLabel}}</button>
+                    </form>
+</template>
+
+/** The ways to connect one connector. */
+const Auths: TOC<{ Args: { entry: ConnectorView; flow: BiscuitConnect } }> = <template>
+    <div class="biscuit-connect__auths">
+                {{#each @entry.auths key="key" as |view|}}
+                  {{#if view.isRedirect}}
+                    <button
+                      type="button"
+                      class="biscuit-button biscuit-button--primary"
+                      data-biscuit-start={{view.auth.kind}}
+                      disabled={{view.isBusy}}
+                      {{on "click" (fn @flow.start @entry.connector view.auth.kind)}}
+                    >{{view.startLabel}}</button>
+                  {{else if view.isToken}}
+                    <TokenForm @entry={{@entry}} @view={{view}} @flow={{@flow}} />
+                  {{else}}
+                    <p class="biscuit-connect__managed" data-biscuit-managed>
+                      An administrator sets up the {{view.kindLabel}} connection.
+                    </p>
+                  {{/if}}
+                {{/each}}
+              </div>
+</template>
+
+/** One connector, with its connections and the ways to connect. */
+const ConnectorItem: TOC<{ Args: { entry: ConnectorView; flow: BiscuitConnect } }> = <template>
+    <li
+              class="biscuit-connect__connector"
+              data-biscuit-connector={{@entry.connector.id}}
+              aria-labelledby={{@entry.headingId}}
+            >
+              <h3 class="biscuit-connect__name" id={{@entry.headingId}}>{{@entry.connector.name}}</h3>
+              {{#if @entry.connector.description}}
+                <p class="biscuit-connect__description">{{@entry.connector.description}}</p>
+              {{/if}}
+
+              {{#if @entry.connections.length}}
+                <ul class="biscuit-connect__connections" aria-label="{{@entry.connector.name}} connections">
+                  {{#each @entry.connections key="connection.id" as |item|}}
+                    <ConnectionItem @entry={{@entry}} @item={{item}} @flow={{@flow}} />
+                  {{/each}}
+                </ul>
+              {{else}}
+                <p class="biscuit-connect__none" data-biscuit-none>Not connected.</p>
+              {{/if}}
+
+              <Auths @entry={{@entry}} @flow={{@flow}} />
+            </li>
+</template>
+
+/** Each connector of the server. */
+const ConnectorList: TOC<{ Args: { flow: BiscuitConnect } }> = <template>
+    <ul class="biscuit-connect__connectors">
+          {{#each @flow.connectors key="headingId" as |entry|}}
+            <ConnectorItem @entry={{entry}} @flow={{@flow}} />
+          {{/each}}
+        </ul>
+</template>
 
 let uid = 0
 
@@ -208,6 +367,16 @@ export class BiscuitConnect extends Component<BiscuitConnectSignature> {
     this.busy = undefined
   }
 
+  /**
+   * True when a new client came after `epoch`. An answer of the last client can be of another
+   * person: no text of it shows. The write can be in the list of the new client too, so it loads.
+   */
+  private isLate(epoch: number): boolean {
+    if (epoch === this.biscuit.epoch) return false
+    void this.biscuit.connectionList.reload()
+    return true
+  }
+
   start = async (connector: ConnectorSummary, kind: ConnectionKind): Promise<void> => {
     if (!this.begin(`start:${connector.id}:${kind}`)) return
     try {
@@ -252,6 +421,7 @@ export class BiscuitConnect extends Component<BiscuitConnectSignature> {
     const form = event.target as HTMLFormElement
     const token = String(new FormData(form).get('token') ?? '').trim()
     if (!this.begin(`token:${view.key}`)) return
+    const { epoch } = this.biscuit
     try {
       if (token === '') {
         this.ownFailure = 'Enter a token.'
@@ -265,6 +435,7 @@ export class BiscuitConnect extends Component<BiscuitConnectSignature> {
         }),
       )
       form.reset()
+      if (this.isLate(epoch)) return
       const list = this.biscuit.connectionList
       list.patch(all => [...all.filter(old => old.id !== connection.id), connection])
       this.ownNotice = `${connector.name} is connected as ${connection.accountLabel ?? connection.account}.`
@@ -272,6 +443,10 @@ export class BiscuitConnect extends Component<BiscuitConnectSignature> {
       this.args.onConnected?.(connection.id, connector.id)
       void list.reload()
     } catch (error) {
+      if (this.isLate(epoch)) {
+        form.reset()
+        return
+      }
       // The token never goes in a message.
       const text = errorText(error).split(token).join('[redacted]')
       this.ownFailure = `Could not connect ${connector.name}. ${text}`
@@ -294,9 +469,11 @@ export class BiscuitConnect extends Component<BiscuitConnectSignature> {
   confirmRemove = async (view: ConnectionView): Promise<void> => {
     const { connection } = view
     if (!this.begin(`remove:${connection.id}`)) return
+    const { epoch } = this.biscuit
     try {
       await waitForPromise(this.biscuit.client.connections.remove(connection.id))
       this.confirming = undefined
+      if (this.isLate(epoch)) return
       const list = this.biscuit.connectionList
       list.patch(all => all.filter(old => old.id !== connection.id))
       this.ownNotice = `Removed ${view.label}.`
@@ -304,6 +481,10 @@ export class BiscuitConnect extends Component<BiscuitConnectSignature> {
       this.args.onRemoved?.(connection)
       void list.reload()
     } catch (error) {
+      if (this.isLate(epoch)) {
+        this.confirming = undefined
+        return
+      }
       this.ownFailure = `Could not remove ${view.label}. ${errorText(error)}`
     } finally {
       this.end()
@@ -344,135 +525,13 @@ export class BiscuitConnect extends Component<BiscuitConnectSignature> {
           {{#if (has-block "loading")}}{{yield to="loading"}}{{else}}Loading connections…{{/if}}
         </p>
       {{else if this.loadError}}
-        <div class="biscuit-state biscuit-state--error" role="alert" data-biscuit-load-error>
-          <p>Could not load the connections. {{this.loadError.message}}</p>
-          <button type="button" class="biscuit-button" {{on "click" this.retry}}>Try again</button>
-        </div>
+        <LoadError @text="Could not load the connections." @error={{this.loadError}} @onRetry={{this.retry}} />
       {{else if this.isEmpty}}
         <p class="biscuit-state biscuit-state--empty" data-biscuit-empty>
           {{#if (has-block "empty")}}{{yield to="empty"}}{{else}}No connector is set up.{{/if}}
         </p>
       {{else}}
-        <ul class="biscuit-connect__connectors">
-          {{#each this.connectors key="headingId" as |entry|}}
-            <li
-              class="biscuit-connect__connector"
-              data-biscuit-connector={{entry.connector.id}}
-              aria-labelledby={{entry.headingId}}
-            >
-              <h3 class="biscuit-connect__name" id={{entry.headingId}}>{{entry.connector.name}}</h3>
-              {{#if entry.connector.description}}
-                <p class="biscuit-connect__description">{{entry.connector.description}}</p>
-              {{/if}}
-
-              {{#if entry.connections.length}}
-                <ul class="biscuit-connect__connections" aria-label="{{entry.connector.name}} connections">
-                  {{#each entry.connections key="connection.id" as |item|}}
-                    <li
-                      class="biscuit-connect__connection"
-                      data-biscuit-connection={{item.connection.id}}
-                    >
-                      <span class="biscuit-connect__account" data-biscuit-account>{{item.label}}</span>
-                      <span class="biscuit-kind" data-biscuit-kind={{item.connection.kind}}>{{item.kindLabel}}</span>
-                      <span class="biscuit-status" data-biscuit-status={{item.connection.status}}>{{item.statusLabel}}</span>
-
-                      {{#if item.isConfirming}}
-                        <div
-                          class="biscuit-confirm"
-                          role="group"
-                          aria-label="Confirm: remove {{item.label}}"
-                          data-biscuit-confirm
-                        >
-                          <p class="biscuit-confirm__text">
-                            Remove {{item.label}}? The sync stops and the stored grant is deleted.
-                          </p>
-                          <button
-                            type="button"
-                            class="biscuit-button biscuit-button--danger"
-                            disabled={{item.isBusy}}
-                            {{on "click" (fn this.confirmRemove item)}}
-                          >Yes, remove</button>
-                          <button
-                            type="button"
-                            class="biscuit-button"
-                            disabled={{item.isBusy}}
-                            {{focusWhen item.focusCancel}}
-                            {{on "click" (fn this.cancelRemove item.connection)}}
-                          >Cancel</button>
-                        </div>
-                      {{else}}
-                        <span class="biscuit-connect__actions">
-                          {{#if item.canReconnect}}
-                            <button
-                              type="button"
-                              class="biscuit-button biscuit-button--primary"
-                              aria-label="Reconnect {{item.label}}"
-                              disabled={{item.isBusy}}
-                              {{on "click" (fn this.reconnect entry.connector item.connection)}}
-                            >Reconnect</button>
-                          {{/if}}
-                          {{#if item.canRemove}}
-                            <button
-                              type="button"
-                              class="biscuit-button"
-                              aria-label="Remove {{item.label}}"
-                              disabled={{item.isBusy}}
-                              {{focusWhen item.focusRemove}}
-                              {{on "click" (fn this.askRemove item.connection)}}
-                            >Remove</button>
-                          {{/if}}
-                        </span>
-                      {{/if}}
-                    </li>
-                  {{/each}}
-                </ul>
-              {{else}}
-                <p class="biscuit-connect__none" data-biscuit-none>Not connected.</p>
-              {{/if}}
-
-              <div class="biscuit-connect__auths">
-                {{#each entry.auths key="key" as |view|}}
-                  {{#if view.isRedirect}}
-                    <button
-                      type="button"
-                      class="biscuit-button biscuit-button--primary"
-                      data-biscuit-start={{view.auth.kind}}
-                      disabled={{view.isBusy}}
-                      {{on "click" (fn this.start entry.connector view.auth.kind)}}
-                    >{{view.startLabel}}</button>
-                  {{else if view.isToken}}
-                    <form
-                      class="biscuit-connect__token"
-                      aria-label="Connect {{entry.connector.name}} with a token as a {{view.kindLabel}}"
-                      data-biscuit-token-form={{view.auth.kind}}
-                      {{on "submit" (fn this.submitToken entry.connector view)}}
-                    >
-                      <label class="biscuit-label" for={{view.inputId}}>{{view.tokenLabel}}</label>
-                      <input
-                        class="biscuit-input"
-                        id={{view.inputId}}
-                        name="token"
-                        type="password"
-                        autocomplete="off"
-                        spellcheck="false"
-                        {{focusWhen (this.tokenFocus view)}}
-                      />
-                      <button
-                        type="submit"
-                        class="biscuit-button biscuit-button--primary"
-                        disabled={{view.isBusy}}
-                      >{{view.tokenSubmitLabel}}</button>
-                    </form>
-                  {{else}}
-                    <p class="biscuit-connect__managed" data-biscuit-managed>
-                      An administrator sets up the {{view.kindLabel}} connection.
-                    </p>
-                  {{/if}}
-                {{/each}}
-              </div>
-            </li>
-          {{/each}}
-        </ul>
+        <ConnectorList @flow={{this}} />
       {{/if}}
     </section>
   </template>

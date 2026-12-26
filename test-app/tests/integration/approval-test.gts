@@ -322,6 +322,22 @@ module('<BiscuitApprovalCard>', function (hooks) {
     )
   })
 
+  test('an approve with no clear answer does not say that the action did not run', async function () {
+    const pending = approval()
+    const mocked = await server()
+    let answer = problemOf(502, 'UPSTREAM', 'The proxy stopped.')
+    await mocked.post('/biscuit/approvals/:id/approve').reply(() => problem(answer as never))
+    await render(<template><BiscuitApprovalCard @approval={{pending}} /></template>)
+    const card = new ApprovalCardHarness(ember())
+    const text = 'Could not approve. The action can have run: check it before you try again.'
+
+    await card.approve()
+    await card.error.should.equal(`${text} The proxy stopped.`)
+    answer = problemOf(403, 'REFUSED', 'The approval was decided already.')
+    await card.approve()
+    await card.error.should.equal(`${text} The approval was decided already.`)
+  })
+
   test('an error of the API is shown, and the person can try again', async function (assert) {
     let allowed = false
     const mocked = await server()

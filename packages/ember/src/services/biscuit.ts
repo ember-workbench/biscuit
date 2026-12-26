@@ -81,14 +81,14 @@ export default class BiscuitService extends Service {
   private epochCount = 0
 
   /** Each connector of the server. Shared: the connect flow and your own code see one list. */
-  readonly connectorList: Remote<true, readonly ConnectorSummary[]> = new Remote(
+  readonly connectorList = new Remote<true, readonly ConnectorSummary[]>(
     this,
     () => true as const,
     client => client.connectors.list(),
   )
 
   /** Each connection of the tenant. Shared, so a new or a removed connection shows at once. */
-  readonly connectionList: Remote<true, readonly Connection[]> = new Remote(
+  readonly connectionList = new Remote<true, readonly Connection[]>(
     this,
     () => true as const,
     client => client.connections.list(),
@@ -113,6 +113,10 @@ export default class BiscuitService extends Service {
       })
     this.epochCount += 1
     this.epoch = this.epochCount
+    // A new client can be another person: nothing of the last one stays.
+    this.approvalCache = new Map()
+    this.actionCache = new Map()
+    this.actionRequests = new Map()
   }
 
   get isConfigured(): boolean {
@@ -162,18 +166,26 @@ export default class BiscuitService extends Service {
     input?: unknown,
     options: { connectionId?: string } = {},
   ): Promise<RunResponse<O>> {
+    const { epochCount } = this
     const result = await waitForPromise(this.client.actions.run<O>(name, input, options))
-    if (result.status === 'pending') this.remember(result.approval)
+    if (result.status === 'pending') this.keep(result.approval, epochCount)
     return result
   }
 
   /** Approves a pending write. The server runs the action for real. */
   async approve(id: string): Promise<Approval> {
-    return this.remember(await waitForPromise(this.client.approvals.approve(id)))
+    const { epochCount } = this
+    return this.keep(await waitForPromise(this.client.approvals.approve(id)), epochCount)
   }
 
   async reject(id: string, reason?: string): Promise<Approval> {
-    return this.remember(await waitForPromise(this.client.approvals.reject(id, reason)))
+    const { epochCount } = this
+    return this.keep(await waitForPromise(this.client.approvals.reject(id, reason)), epochCount)
+  }
+
+  /** Remembers an approval, when the client that gave it is still the client. */
+  private keep(approval: Approval, epochCount: number): Approval {
+    return epochCount === this.epochCount ? this.remember(approval) : approval
   }
 
   /** The newest copy of an approval that this tab has seen. */
@@ -202,9 +214,11 @@ export default class BiscuitService extends Service {
   loadActionMeta(name: string): Promise<ActionMeta | undefined> {
     const running = this.actionRequests.get(name)
     if (running) return running
+    const requests = this.actionRequests
     const request = waitForPromise(
       this.client.actions.get(name).then(
         meta => {
+          if (requests !== this.actionRequests) return meta
           const next = new Map(this.actionCache)
           next.set(name, meta)
           this.actionCache = next
@@ -212,12 +226,12 @@ export default class BiscuitService extends Service {
         },
         () => {
           // The card still shows the action name. The next card tries again.
-          this.actionRequests.delete(name)
+          requests.delete(name)
           return undefined
         },
       ),
     )
-    this.actionRequests.set(name, request)
+    requests.set(name, request)
     return request
   }
 
