@@ -1,5 +1,5 @@
 {
-  "version": 8,
+  "version": 12,
   "workbench": {
     "name": "Ember Workbench",
     "url": "https://ember-workbench.dev/"
@@ -14,11 +14,12 @@
     { "slug": "ember-formwright", "name": "Formwright", "kind": "library", "url": "https://ember-workbench.dev/formwright/" },
     { "slug": "ember-lattice", "name": "Lattice", "kind": "library", "url": "https://ember-workbench.dev/lattice/" },
     { "slug": "switchyard", "name": "Switchyard", "kind": "library", "url": "https://ember-workbench.dev/switchyard/" },
-    { "slug": "truss", "name": "Truss", "kind": "library", "url": "https://ember-workbench.dev/truss/" },
     { "slug": "dovetail", "name": "Dovetail", "kind": "library", "url": "https://ember-workbench.dev/dovetail/" },
+    { "slug": "ledger", "name": "Ledger", "kind": "library", "url": "https://ember-workbench.dev/ledger/" },
     { "slug": "inlay", "name": "Inlay", "kind": "library", "url": "https://ember-workbench.dev/inlay/" },
     { "slug": "real-enums", "name": "Real Enums", "kind": "library", "url": "https://ember-workbench.dev/real-enums/" },
     { "slug": "millwork", "name": "Millwork", "kind": "library", "url": "https://ember-workbench.dev/millwork/" },
+    { "slug": "truss", "name": "Truss", "kind": "library", "url": "https://ember-workbench.dev/truss/" },
     { "slug": "veneer", "name": "Veneer", "kind": "library", "url": "https://ember-workbench.dev/veneer/" },
     { "slug": "ember-marquetry", "name": "Marquetry", "kind": "library", "url": "https://ember-workbench.dev/marquetry/" },
     { "slug": "meridian", "name": "Meridian", "kind": "library", "url": "https://ember-workbench.dev/meridian/" },
@@ -26,11 +27,13 @@
     { "slug": "scribe", "name": "Scribe", "kind": "library", "url": "https://ember-workbench.dev/scribe/" },
     { "slug": "harnessed", "name": "Harnessed", "kind": "library", "url": "https://ember-workbench.dev/harnessed/" },
     { "slug": "foreman", "name": "Foreman", "kind": "library", "url": "https://ember-workbench.dev/foreman/" },
+    { "slug": "biscuit", "name": "Biscuit", "kind": "library", "url": "https://ember-workbench.dev/biscuit/" },
     { "slug": "benchdog", "name": "Benchdog", "kind": "app", "url": "https://ember-workbench.dev/benchdog/" },
     { "slug": "kiln", "name": "Kiln", "kind": "app", "url": "https://ember-workbench.dev/kiln/" },
     { "slug": "lumberyard", "name": "Lumberyard", "kind": "app", "url": "https://ember-workbench.dev/lumberyard/" },
     { "slug": "jig", "name": "Jig", "kind": "tooling", "url": "https://ember-workbench.dev/jig/" },
     { "slug": "till", "name": "Till", "kind": "tooling", "url": "https://ember-workbench.dev/till/" },
+    { "slug": "railyard", "name": "Railyard", "kind": "tooling", "url": "https://ember-workbench.dev/railyard/" },
     { "slug": "skillsaw", "name": "Skillsaw", "kind": "tooling", "url": "https://ember-workbench.dev/skillsaw/" }
   ]
 }

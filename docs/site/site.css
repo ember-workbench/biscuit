@@ -1,915 +1,131 @@
-/* Additions on top of Pico; everything else is its defaults. */
-
-/* Brand palette, shared with logo.svg and favicon.svg. */
-:root {
-  --brand-purple: #7e22ce;
-  --brand-purple-light: #c084fc;
-  --brand-amber: #f59e0b;
-  --pico-font-family-sans-serif:
-    Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --pico-font-family: var(--pico-font-family-sans-serif);
-}
-
-/* Same selectors as Pico so these win by source order. */
-:root:not([data-theme='dark']),
-[data-theme='light'] {
-  --pico-primary: #7e22ce;
-  --pico-primary-background: #7e22ce;
-  --pico-primary-border: #7e22ce;
-  --pico-primary-underline: rgb(126 34 206 / 0.5);
-  --pico-primary-hover: #6b21a8;
-  --pico-primary-hover-background: #6b21a8;
-  --pico-primary-hover-border: #6b21a8;
-  --pico-primary-hover-underline: #6b21a8;
-  --pico-primary-focus: rgb(126 34 206 / 0.4);
-  --pico-primary-inverse: #fff;
-  --pico-text-selection-color: rgb(126 34 206 / 0.25);
-  --status-build-bg: #f3e8ff;
-  --status-build-ink: #6b21a8;
-  --status-plan-bg: #f1f5f9;
-  --status-plan-ink: #334155;
-}
-
-@media only screen and (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
-    --pico-primary: #c084fc;
-    --pico-primary-background: #7e22ce;
-    --pico-primary-border: #7e22ce;
-    --pico-primary-underline: rgb(192 132 252 / 0.5);
-    --pico-primary-hover: #d8b4fe;
-    --pico-primary-hover-background: #6b21a8;
-    --pico-primary-hover-border: #6b21a8;
-    --pico-primary-hover-underline: #d8b4fe;
-    --pico-primary-focus: rgb(192 132 252 / 0.4);
-    --pico-primary-inverse: #fff;
-    --pico-text-selection-color: rgb(192 132 252 / 0.3);
-    --status-build-bg: rgb(192 132 252 / 0.16);
-    --status-build-ink: #e9d5ff;
-    --status-plan-bg: rgb(148 163 184 / 0.16);
-    --status-plan-ink: #e2e8f0;
-  }
-}
-
-[data-theme='dark'] {
-  --pico-primary: #c084fc;
-  --pico-primary-background: #7e22ce;
-  --pico-primary-border: #7e22ce;
-  --pico-primary-underline: rgb(192 132 252 / 0.5);
-  --pico-primary-hover: #d8b4fe;
-  --pico-primary-hover-background: #6b21a8;
-  --pico-primary-hover-border: #6b21a8;
-  --pico-primary-hover-underline: #d8b4fe;
-  --pico-primary-focus: rgb(192 132 252 / 0.4);
-  --pico-primary-inverse: #fff;
-  --pico-text-selection-color: rgb(192 132 252 / 0.3);
-  --status-build-bg: rgb(192 132 252 / 0.16);
-  --status-build-ink: #e9d5ff;
-  --status-plan-bg: rgb(148 163 184 / 0.16);
-  --status-plan-ink: #e2e8f0;
-}
-
-/* Spacing scale. Every gap on the page comes from these. */
-:root {
-  --space-gutter: clamp(1rem, 4vw, 2rem);
-  --space-section: clamp(4rem, 9vw, 7rem);
-  --space-block: 2.5rem; /* section intro to its content */
-  --space-gap: 1.5rem; /* between cards in a grid */
-  --measure: 42rem; /* readable line length */
-}
-
-/* One fluid content width for nav, hero, sections and footer, replacing Pico's
-   stepped max-widths, which drop the side padding from 576px up. */
-.container {
-  max-width: calc(1200px + 2 * var(--space-gutter));
-  padding-inline: var(--space-gutter);
-}
-
-/* A link for keyboard users: it shows on focus only. */
+/* Biscuit: the hero, the OAuth sequence, the screens and the code of this page. The look of the
+   page is workbench-landing.css. */
 .skip-link {
   position: absolute;
-  top: 0.5rem;
-  left: 0.5rem;
-  z-index: 20;
-  padding: 0.5rem 0.9rem;
-  border-radius: 8px;
-  background: #f8fafc;
-  color: #0b0b14;
-  font-weight: 700;
-  transform: translateY(-200%);
+  left: -999px;
 }
-
 .skip-link:focus {
-  transform: none;
-}
-
-/* Eyebrow labels above headings */
-.eyebrow {
-  margin-bottom: 0.5rem;
-  font-size: 0.8rem;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--pico-primary);
-}
-
-/* Sticky nav */
-.site-nav {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-}
-
-.site-nav > .container {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-/* Keeps the nav on one row at phone width. */
-@media (max-width: 575px) {
-  .site-nav .wide-only {
-    display: none;
-  }
-}
-
-.brand-link {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-/* The page scrolls to a section under the sticky bar. */
-main > section,
-#main {
-  scroll-margin-top: 72px;
-}
-
-/* Hero band: dark in both schemes. */
-.hero-band {
-  --pico-color: #f8fafc;
-  --pico-h1-color: #f8fafc;
-  --pico-muted-color: #cbd5e1;
-  --pico-primary: #c084fc;
-  --pico-primary-hover: #d8b4fe;
-  --pico-primary-underline: rgb(192 132 252 / 0.5);
-  --pico-primary-hover-underline: #d8b4fe;
-  --pico-primary-focus: rgb(192 132 252 / 0.5);
-  position: relative;
-  isolation: isolate;
-  padding-block: 0;
-  overflow: hidden;
-  background-color: #0b0b14;
-  color: var(--pico-color);
-  color-scheme: dark;
-}
-
-/* Faint grid, faded out towards the edges. */
-.hero-band::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background-image:
-    linear-gradient(rgb(255 255 255 / 0.04) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(255 255 255 / 0.04) 1px, transparent 1px);
-  background-size: 48px 48px;
-  /* Pico sets no-repeat on each pseudo-element. Without this line, one cell shows. */
-  background-repeat: repeat;
-  -webkit-mask-image: radial-gradient(ellipse at 50% 40%, #000 25%, transparent 75%);
-  mask-image: radial-gradient(ellipse at 50% 40%, #000 25%, transparent 75%);
-}
-
-/* The glow, in the colour of Biscuit. */
-.hero-band::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: radial-gradient(40rem 28rem at 75% 45%, rgb(147 51 234 / 0.28), transparent 70%);
-}
-
-.hero {
-  display: grid;
-  gap: clamp(2.5rem, 5vw, 4rem);
-  align-items: center;
-  padding-block: clamp(3rem, 6vw, 5rem);
-}
-
-/* Lets the install pill scroll inside its column instead of widening the page. */
-.hero > *,
-.hero-copy > * {
-  min-width: 0;
-}
-
-@media (min-width: 992px) {
-  .hero {
-    grid-template-columns: 1.05fr 1fr;
-  }
-}
-
-.hero h1 {
-  margin-bottom: 1.25rem;
-  font-size: clamp(2.1rem, 4.1vw, 3.1rem);
-  font-weight: 800;
-  line-height: 1.05;
-  letter-spacing: -0.03em;
-}
-
-.gradient-text {
-  background: linear-gradient(90deg, #c084fc, #fbbf24);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-.hero-sub {
-  max-width: 36rem;
-  margin-bottom: 2rem;
-  font-size: 1.0625rem;
-  color: var(--pico-muted-color);
-}
-
-.hero-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  margin-bottom: 1.5rem;
-}
-
-.hero-actions [role='button'] {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-weight: 500;
-}
-
-.hero-actions .ghost {
-  --pico-background-color: transparent;
-  --pico-border-color: rgb(255 255 255 / 0.25);
-  --pico-color: #f8fafc;
-}
-
-.hero-actions .ghost:is(:hover, :focus-visible) {
-  --pico-background-color: rgb(255 255 255 / 0.06);
-  --pico-border-color: rgb(255 255 255 / 0.5);
-  --pico-color: #fff;
-}
-
-.install {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  max-width: 100%;
-  width: fit-content;
-  padding: 0.6rem 1.25rem;
-  overflow-x: auto;
-  border: 1px solid rgb(255 255 255 / 0.12);
-  border-radius: 999px;
-  background: rgb(255 255 255 / 0.04);
-  font-family: var(--pico-font-family-monospace);
-  font-size: 0.9rem;
-  white-space: nowrap;
-}
-
-/* The hero's two ways in: build the packages, or copy the source in. */
-.install + .install {
-  margin-top: 0.5rem;
-}
-
-.install .prompt {
-  color: #94a3b8;
-  user-select: none;
-}
-
-.hero .install code {
-  padding: 0;
-  background: none;
-  color: #e2e8f0;
-  font-size: inherit;
-}
-
-.install-note {
-  margin-top: 0.75rem;
-  font-size: 0.85rem;
-  color: #cbd5e1;
-}
-
-.hero code {
-  padding: 0.05em 0.3em;
-  background: rgb(255 255 255 / 0.08);
-  color: inherit;
-}
-
-/* The hero picture: a drawing of two tool calls. The band is always dark, so its colours
-   are fixed. */
-.hero-art {
-  margin: 0;
-}
-
-.hero-art .art {
-  overflow: hidden;
-  border: 1px solid rgb(255 255 255 / 0.14);
-  border-radius: 14px;
-  background: #0f1020;
-  box-shadow:
-    0 24px 60px rgb(0 0 0 / 0.45),
-    0 0 80px rgb(147 51 234 / 0.18);
-  color: #e2e8f0;
-  font-size: 13px;
-  line-height: 1.45;
-}
-
-.hero-art figcaption {
-  margin-top: 0.9rem;
-  color: #cbd5e1;
-  font-size: 0.85rem;
-}
-
-.art-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  left: 16px;
+  top: 12px;
+  z-index: 50;
   padding: 10px 14px;
-  border-bottom: 1px solid rgb(255 255 255 / 0.1);
-  background: rgb(255 255 255 / 0.03);
-  color: #cbd5e1;
-  font-size: 12px;
-  font-weight: 500;
+  border-radius: 9px;
+  background: #ededee;
+  color: #1b1c1e;
 }
-
-.art-bar .dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #c084fc;
+.wb-page .top h1 {
+  font-size: clamp(38px, 4.03cqw, 58px);
 }
-
-.art-bar .right {
-  margin-left: auto;
-  color: #94a3b8;
-}
-
-.art-step {
-  padding: 14px;
-}
-
-.art-step + .art-step {
-  border-top: 1px solid rgb(255 255 255 / 0.08);
-}
-
-.art-call {
+.wb-page .hero-actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 10px;
-  margin-bottom: 12px;
-  font-family: var(--pico-font-family-monospace);
-  font-size: 12px;
+  gap: 10px;
+  padding-top: 20px;
 }
-
-.art-call .tool {
-  padding: 2px 8px;
-  border: 1px solid rgb(192 132 252 / 0.5);
-  border-radius: 6px;
-  background: rgb(192 132 252 / 0.12);
-  color: #e9d5ff;
-  font-weight: 700;
+.wb-page .hero-note {
+  padding-top: 14px;
+  font-size: 15px;
 }
-
-.art-call .args {
-  color: #94a3b8;
-  overflow-wrap: anywhere;
+.wb-page .px.more1 {
+  padding-top: 20px;
 }
-
-.art-call .args b {
-  color: #fbbf24;
-  font-weight: 400;
-}
-
-/* Two records and the link between them. */
-.art-link {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: center;
-}
-
-.art-record {
-  padding: 10px 12px;
-  border: 1px solid rgb(255 255 255 / 0.14);
-  border-radius: 10px;
-  background: rgb(255 255 255 / 0.04);
-}
-
-.art-record .kind {
-  display: block;
-  margin-bottom: 4px;
-  color: #c084fc;
-  font-family: var(--pico-font-family-monospace);
-  font-size: 11px;
-}
-
-.art-record .title {
-  display: block;
-  color: #f8fafc;
-  font-weight: 700;
-}
-
-.art-record .meta {
-  display: block;
-  margin-top: 2px;
-  color: #94a3b8;
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
-.art-record .meta b {
-  color: #fbbf24;
-  font-weight: 400;
-}
-
-/* The link is drawn as the wafer of the gem. */
-.art-wafer {
-  position: relative;
-  z-index: 1;
-  margin-inline: -8px;
-  padding: 5px 14px;
-  border-radius: 50% / 100%;
-  background: linear-gradient(#fde68a, #f59e0b);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.5);
-  color: #451a03;
-  font-family: var(--pico-font-family-monospace);
-  font-size: 11px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.art-pending {
-  padding: 10px 12px;
-  border: 1px solid rgb(251 191 36 / 0.45);
-  border-radius: 10px;
-  background: rgb(251 191 36 / 0.07);
-}
-
-.art-pending .row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  font-family: var(--pico-font-family-monospace);
-  font-size: 12px;
-}
-
-.art-pending .state {
-  color: #fbbf24;
-  font-weight: 700;
-}
-
-.art-pending .risk {
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: rgb(251 191 36 / 0.16);
-  color: #fde68a;
-}
-
-.art-pending p {
-  margin: 8px 0 10px;
-  color: #cbd5e1;
-  font-size: 12.5px;
-}
-
-.art-buttons {
-  display: flex;
-  gap: 8px;
-}
-
-.art-buttons span {
-  padding: 4px 12px;
-  border: 1px solid rgb(255 255 255 / 0.22);
-  border-radius: 8px;
-  color: #f8fafc;
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.art-buttons .primary {
-  border-color: #9333ea;
-  background: #7e22ce;
-}
-
-@media (max-width: 479px) {
-  /* On a phone the two records stack, and the wafer joins them from above to below. */
-  .art-link {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: center;
-  }
-
-  .art-record {
-    width: 100%;
-  }
-
-  .art-wafer {
-    margin: -6px 0;
-  }
-
-  .art-bar .right {
-    display: none;
-  }
-}
-
-/* Section rhythm: one gap between sections, never doubled. */
-body > main {
-  padding-block: 0 var(--space-section);
-}
-
-main > section {
-  margin: 0;
-  padding-top: var(--space-section);
-}
-
-main > section > h2 {
-  margin-bottom: 1rem;
-  font-size: clamp(1.75rem, 3.5vw, 2.25rem);
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.15;
-}
-
-/* The intro paragraph under a heading: readable width, then a fixed gap. */
-main > section > h2 + p {
-  max-width: var(--measure);
-  margin-bottom: var(--space-block);
-  font-size: 1.0625rem;
-  color: var(--pico-muted-color);
-}
-
-main > section > h2:not(:has(+ p)) {
-  margin-bottom: var(--space-block);
-}
-
-main > section > h3 {
-  margin-block: var(--space-block) 0.75rem;
-  font-size: 1.15rem;
-}
-
-main > section p {
-  max-width: var(--measure);
-}
-
-/* Two code blocks side by side: a command and its result, or a copy and its use. */
-.pair {
-  display: grid;
-  gap: var(--space-gap);
-  align-items: start;
-  margin-bottom: var(--pico-spacing);
-}
-
-.pair > * {
-  min-width: 0;
-}
-
-.pair pre {
-  margin: 0;
-}
-
-@media (min-width: 1100px) {
-  .pair {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-.label-above {
-  margin: 0 0 0.5rem;
-  color: var(--pico-muted-color);
-  font-size: 0.85rem;
-  font-weight: 600;
-}
-
-/* Cards */
-.features {
-  display: grid;
-  gap: var(--space-gap);
-}
-
-@media (min-width: 576px) {
-  .features {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-@media (min-width: 1024px) {
-  .features.four {
-    grid-template-columns: repeat(4, 1fr);
-  }
-
-  .features.three {
-    grid-template-columns: repeat(3, 1fr);
-  }
-}
-
-.features article {
-  margin: 0;
-  border: 1px solid var(--pico-muted-border-color);
-  box-shadow: none;
-}
-
-.features h3 {
-  margin-block: 0 0.5rem;
-  font-size: 1.05rem;
-  font-weight: 700;
-}
-
-.features .icon + h3 {
-  margin-top: 1rem;
-}
-
-.features p {
-  margin: 0;
-  color: var(--pico-muted-color);
-}
-
-.features p + p {
-  margin-top: 0.75rem;
-}
-
-.icon {
-  width: 24px;
-  height: 24px;
-  fill: none;
-  stroke: var(--pico-primary);
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-/* The steps of "How Biscuit works": a number, a heading and a paragraph. */
-.steps {
-  display: grid;
-  gap: var(--space-gap);
-  margin: 0;
-  padding: 0;
-  counter-reset: step;
-}
-
-@media (min-width: 768px) {
-  .steps {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-.steps > li {
-  position: relative;
-  margin: 0;
-  padding: 1.25rem 1.25rem 1.25rem 3.75rem;
-  border: 1px solid var(--pico-muted-border-color);
-  border-radius: var(--pico-border-radius);
-  background: var(--pico-card-background-color);
-  list-style: none;
-  counter-increment: step;
-}
-
-.steps > li::before {
-  content: counter(step);
-  position: absolute;
-  top: 1.25rem;
-  left: 1.25rem;
-  display: grid;
-  place-items: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  border-radius: 50%;
-  background: var(--pico-primary-background);
+.wb-page :is(p, figcaption) > a:not(.b1, .b2) {
   color: #fff;
-  font-size: 0.85rem;
-  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-color: rgb(255 255 255 / 0.4);
+  text-underline-offset: 3px;
 }
-
-.steps h3 {
-  margin: 0 0 0.5rem;
-  font-size: 1.05rem;
-  font-weight: 700;
+.wb-page :is(p, figcaption) > a:hover {
+  text-decoration-color: #fff;
 }
-
-.steps p {
-  margin: 0;
-  color: var(--pico-muted-color);
-}
-
-/* Tables: a wide table scrolls in its own box, so the page does not scroll sideways. */
-.table-wrap {
-  overflow-x: auto;
-  margin-bottom: var(--pico-typography-spacing-vertical);
-}
-
-.table-wrap > table {
-  margin: 0;
-  min-width: 36rem;
-}
-
-.table-wrap td code {
-  white-space: nowrap;
-}
-
-.table-wrap th {
-  font-weight: 700;
-}
-
-.status {
-  display: inline-block;
-  padding: 0.1rem 0.6rem;
-  border-radius: 999px;
-  background: var(--status-build-bg);
-  color: var(--status-build-ink);
-  font-size: 0.8rem;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.status.planned {
-  background: var(--status-plan-bg);
-  color: var(--status-plan-ink);
-}
-
-/* The preview notice. */
-.notice {
-  max-width: var(--measure);
-  padding: 0.9rem 1.1rem;
-  border: 1px solid var(--pico-primary-underline);
-  border-left-width: 4px;
-  border-radius: var(--pico-border-radius);
-  background: var(--pico-card-background-color);
-}
-
-.notice p {
-  margin: 0;
-}
-
-/* Code blocks: one editor-style surface in both schemes. Pico pads the inner
-   <code> and Prism pads the <pre>; only the <pre> pads here, so indents don't double. */
-pre,
-pre[class*='language-'] {
-  margin: 0 0 var(--pico-typography-spacing-vertical);
-  padding: 1.25rem 1.5rem;
-  overflow-x: auto;
-  border: 1px solid rgb(255 255 255 / 0.08);
-  border-radius: 12px;
-  background: #0d1117;
-  color: #e2e8f0;
-  font-size: clamp(0.75rem, 0.65rem + 0.35vw, 0.875rem);
-  line-height: 1.65;
-  tab-size: 2;
-}
-
-pre > code,
-pre > code[class*='language-'] {
-  display: block;
-  padding: 0;
-  background: none;
-  color: inherit;
-  font-family: var(--pico-font-family-monospace);
-  font-size: inherit;
-  line-height: inherit;
-  text-shadow: none;
-  /* Wrap long lines instead of scrolling sideways. */
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-/* The Prism comment colour is too faint on this ground. */
-pre .token.comment {
-  color: #a3adba;
-}
-
-/* Footer: the shared Ember Workbench footer (workbench-footer.css), in the site's colour
-   and content width. */
-.wb-footer {
-  --wb-accent: var(--pico-primary);
-  --wb-max: 1200px;
-}
-
-/* Pico gives each list item a square marker. */
-.wb-footer li {
-  list-style: none;
-}
-
-/* Focus: one visible ring on each link and button. */
-:where(a, button, [role='button'], summary, pre[tabindex]):focus-visible {
-  outline: 2px solid var(--pico-primary);
-  outline-offset: 2px;
-}
-
-.hero-band :where(a, [role='button']):focus-visible {
-  outline-color: #f8fafc;
-}
-
-/* A wood grain under the hero, the same on each Workbench site. It is drawn by an SVG filter:
-   long, thin noise, cut into bands. */
-.hero-band > .wood {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'1600'%20height%3D'900'%20viewBox%3D'0%200%201600%20900'%20preserveAspectRatio%3D'none'%3E%3Cfilter%20id%3D'g'%20x%3D'0'%20y%3D'0'%20width%3D'100%25'%20height%3D'100%25'%3E%3CfeTurbulence%20type%3D'fractalNoise'%20baseFrequency%3D'0.0006%200.009'%20numOctaves%3D'2'%20seed%3D'11'%2F%3E%3CfeColorMatrix%20type%3D'matrix'%20values%3D'0%200%200%200%201%20%200%200%200%200%200.83%20%200%200%200%200%200.64%20%201%200%200%200%200'%2F%3E%3CfeComponentTransfer%3E%3CfeFuncA%20type%3D'table'%20tableValues%3D'0%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200'%2F%3E%3C%2FfeComponentTransfer%3E%3C%2Ffilter%3E%3Crect%20width%3D'1600'%20height%3D'900'%20filter%3D'url(%23g)'%20opacity%3D'1'%2F%3E%3C%2Fsvg%3E")
-    center / cover no-repeat;
-  opacity: 0.12;
-}
-
-/* The "#" link of a section heading, to share it. It shows on hover or focus. */
-.section-link {
-  margin-inline-start: 0.4rem;
-  color: var(--pico-muted-color);
+.wb-page .section-link {
+  margin-left: 10px;
+  color: #a0a3a9;
   font-weight: 400;
   text-decoration: none;
   opacity: 0;
-  transition: opacity 0.15s;
 }
-
-h2:hover > .section-link,
-.section-link:focus-visible {
+.wb-page h2:hover > .section-link,
+.wb-page .section-link:focus-visible {
   opacity: 1;
 }
-
 @media (hover: none) {
-  .section-link {
+  .wb-page .section-link {
     opacity: 0.6;
   }
 }
-
-/* The bar is dark in both themes, so it is one piece with the hero. It is the bar of the
-   skillsaw site: the same colour, line, height and type on each Workbench site. */
-body .site-nav {
-  background: #0b0b14;
-  border-bottom: 1px solid rgb(255 255 255 / 0.12);
-  box-shadow: none;
-  color-scheme: dark;
+.wb-page main section > p:not(.sub),
+.wb-page #demo-root p {
+  max-width: 44em;
+  padding-top: 16px;
+  color: #b5b7bc;
 }
-
-body .site-nav > .container {
-  min-height: 56px;
-  padding-block: 0;
+.wb-page main section > p strong {
+  color: #ededee;
+  font-weight: 600;
 }
-
-body .site-nav ul,
-body .site-nav li {
-  margin-block: 0;
-  padding-block: 0;
+.wb-page main section > h3 {
+  padding-top: 48px;
+  font-size: 20px;
 }
-
-body .site-nav a,
-body .site-nav a:visited {
-  color: #cbd5e1 !important;
-  font-size: 15px;
-  font-weight: 500;
-  text-decoration: none;
+.wb-page main section > .win {
+  margin-top: 24px;
 }
-
-body .site-nav a:hover,
-body .site-nav .brand a,
-body .site-nav a.brand,
-body .site-nav .brand-link,
-body .site-nav .brand-link strong {
-  color: #f8fafc !important;
+.wb-page main section > .sub + .win {
+  margin-top: 40px;
 }
-
-body .site-nav a.brand,
-body .site-nav .brand a,
-body .site-nav .brand-link {
-  font-size: 17px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
+.wb-page main section > .tbl {
+  margin-top: 28px;
+}
+.wb-page .tbl td code {
   white-space: nowrap;
 }
-
-body .site-nav button,
-body .site-nav [role='button'] {
-  color: #f8fafc;
-  background: rgb(255 255 255 / 0.08);
-  border-color: rgb(255 255 255 / 0.12);
+.wb-page .pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  align-items: start;
+  padding-top: 24px;
 }
-
-body .site-nav :focus-visible {
-  outline-color: #f8fafc;
+.wb-page .pair .win {
+  margin-top: 0;
 }
-
-@media (max-width: 575px) {
-  body .site-nav a,
-  body .site-nav a:visited {
-    font-size: 14px;
+.wb-page .label-above {
+  padding-bottom: 10px;
+  font-weight: 600;
+}
+.wb-page .bar .b2 {
+  height: 32px;
+  margin-right: -10px;
+  padding: 0 13px;
+  font-size: 14px;
+}
+.wb-page .pics {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.wb-page .pic img {
+  height: auto;
+}
+.wb-page .pic figcaption {
+  color: #b5b7bc;
+  font-weight: 400;
+}
+.wb-page .rel img {
+  flex: none;
+}
+.wb-page main > section:last-child {
+  padding-bottom: 112px;
+}
+@container (max-width: 860px) {
+  .wb-page .pair {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
-/* ── The OAuth sequence diagram (sequence.js) ── */
+/* ---- the OAuth sequence (sequence.js) ---- */
 .seq-wrap {
-  --seq-line: var(--pico-muted-border-color);
-  --seq-ink: var(--pico-color);
-  --seq-on: var(--brand-purple);
-  --seq-bad: #b91c1c;
-  margin-top: var(--space-block);
-}
-@media (prefers-color-scheme: dark) {
-  .seq-wrap {
-    --seq-on: var(--brand-purple-light);
-    --seq-bad: #f87171;
-  }
+  --seq-line: #4a4d52;
+  margin-top: 40px;
 }
 .seq-scenarios,
 .seq-controls,
@@ -919,24 +135,27 @@ body .site-nav :focus-visible {
 .seq-live .seq-scenarios {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-bottom: 1.25rem;
+  gap: 8px;
+  margin-bottom: 24px;
 }
-.seq-wrap .seq-scenarios button {
-  width: auto;
-  margin: 0;
-  padding: 0.35rem 0.85rem;
-  border: 1px solid var(--pico-muted-border-color);
-  border-radius: 999px;
-  background: transparent;
-  /* Pico sets --pico-color to white inside a button. */
-  color: var(--seq-ink);
-  font-size: 0.85rem;
+.seq-scenarios button {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: #2b2c30;
+  color: #c9cbcf;
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 500;
+  cursor: pointer;
 }
-.seq-wrap .seq-scenarios button[aria-pressed='true'] {
-  border-color: var(--brand-purple);
-  background: var(--brand-purple);
-  color: #fff;
+.seq-scenarios button:hover {
+  background: #36383d;
+}
+.seq-scenarios button[aria-pressed='true'] {
+  background: #ededee;
+  color: #1b1c1e;
 }
 .seq-lanes,
 .seq {
@@ -944,30 +163,24 @@ body .site-nav :focus-visible {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .seq-lanes span {
-  margin: 0 0.25rem;
-  padding: 0.5rem 0.25rem;
-  border: 1px solid var(--pico-muted-border-color);
-  border-radius: 0.5rem;
-  background: var(--pico-card-background-color);
-  font-size: 0.85rem;
-  font-weight: 600;
+  margin: 0 4px;
+  padding: 9px 4px;
+  border-radius: 9px;
+  background: #2b2c30;
+  font-size: 15px;
+  font-weight: 500;
   text-align: center;
 }
-.seq-lanes span:nth-child(2) {
-  border-color: var(--brand-purple-light);
-}
 /* Three dashed lifelines, one under the middle of each lane. */
-.seq {
-  row-gap: 0.25rem;
-  margin: 0;
-  padding: 1rem 0;
-  list-style: none;
+.wb-page .seq {
+  row-gap: 4px;
+  padding: 16px 0;
   background-image:
     repeating-linear-gradient(var(--seq-line) 0 6px, transparent 6px 12px),
     repeating-linear-gradient(var(--seq-line) 0 6px, transparent 6px 12px),
     repeating-linear-gradient(var(--seq-line) 0 6px, transparent 6px 12px);
   background-repeat: no-repeat;
-  background-size: 2px 100%;
+  background-size: 1px 100%;
   background-position:
     calc(100% / 6) 0,
     50% 0,
@@ -975,10 +188,7 @@ body .site-nav :focus-visible {
 }
 .seq-step {
   position: relative;
-  margin: 0;
-  padding: 0.35rem 0 1.1rem;
-  color: var(--seq-ink);
-  list-style: none;
+  padding: 6px 0 18px;
   text-align: center;
   transition: opacity 0.2s;
 }
@@ -1006,33 +216,33 @@ body .site-nav :focus-visible {
 .seq-label {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 7px;
   max-width: 100%;
-  padding: 0 0.3rem;
-  border-radius: 0.4rem;
-  background: var(--pico-background-color);
-  font-family: var(--pico-font-family-monospace);
-  font-size: 0.78rem;
-  line-height: 1.3;
+  padding: 0 5px;
+  border-radius: 7px;
+  background: #1b1c1e;
+  font:
+    12.5px/1.3 'Geist Mono',
+    ui-monospace,
+    monospace;
 }
 .seq-n {
   display: inline-grid;
   flex: none;
-  width: 1.35rem;
-  height: 1.35rem;
+  width: 22px;
+  height: 22px;
   place-items: center;
   border-radius: 50%;
-  background: var(--pico-muted-border-color);
-  font-family: var(--pico-font-family-sans-serif);
-  font-size: 0.7rem;
-  font-weight: 700;
+  background: #34363b;
+  font-size: 11px;
+  font-weight: 500;
 }
 /* The arrow: a line from one lifeline to the other, and a head at its end. */
 .seq-step:not(.dir-self)::before {
   content: '';
   position: absolute;
-  bottom: 0.55rem;
-  height: 2px;
+  bottom: 9px;
+  height: 1.5px;
   background: currentColor;
 }
 .span-2::before {
@@ -1044,165 +254,121 @@ body .site-nav :focus-visible {
 .seq-step:not(.dir-self)::after {
   content: '';
   position: absolute;
-  bottom: calc(0.55rem - 5px);
-  border-block: 6px solid transparent;
+  bottom: 4px;
+  border-block: 5.5px solid transparent;
+}
+.dir-right::after {
+  border-left: 8px solid currentColor;
+}
+.dir-left::after {
+  border-right: 8px solid currentColor;
 }
 .span-2.dir-right::after {
   right: 25%;
-  border-left: 9px solid currentColor;
 }
 .span-2.dir-left::after {
   left: 25%;
-  border-right: 9px solid currentColor;
 }
 .span-3.dir-right::after {
   right: calc(100% / 6);
-  border-left: 9px solid currentColor;
 }
 .span-3.dir-left::after {
   left: calc(100% / 6);
-  border-right: 9px solid currentColor;
 }
 /* A step inside one lane: a box on its lifeline. */
 .dir-self {
-  padding-bottom: 0.35rem;
+  padding-bottom: 6px;
 }
 .dir-self .seq-label {
-  padding: 0.35rem 0.6rem;
-  border: 1px solid currentColor;
-  border-radius: 0.5rem;
-  background: var(--pico-background-color);
+  padding: 6px 10px;
+  box-shadow: inset 0 0 0 1px currentColor;
 }
-.seq-error {
-  color: var(--seq-bad);
+.seq-error,
+.seq-code {
+  color: var(--no);
 }
-.seq-detail {
-  margin: 0.25rem 0.5rem 0;
-  font-size: 0.85rem;
+.wb-page .seq-detail {
+  margin: 4px 8px 0;
+  color: #b5b7bc;
+  font-size: 14px;
   text-align: left;
 }
 /* With JavaScript, the panel shows the text of one step. */
-.seq-live .seq-detail {
+.wb-page .seq-live .seq-detail {
   display: none;
 }
 .seq-live .seq-future {
-  opacity: 0.3;
+  opacity: 0.4;
 }
-.seq-live .seq-step[aria-current='step'] {
-  color: var(--seq-on);
-  font-weight: 700;
-}
-.seq-live .seq-step[aria-current='step'].seq-error {
-  color: var(--seq-bad);
+.seq-live .seq-step[aria-current='step']:not(.seq-error) {
+  color: var(--at);
 }
 .seq-live .seq-step[aria-current='step'] .seq-n {
-  background: var(--seq-on);
-  color: var(--pico-background-color);
+  background: var(--at);
+  color: #1b1c1e;
 }
 .seq-live .seq-step[aria-current='step'].seq-error .seq-n {
-  background: var(--seq-bad);
-}
-.seq-live .seq-step[aria-current='step']:not(.dir-self)::before {
-  height: 3px;
+  background: var(--no);
 }
 .seq-hit {
   position: absolute;
   inset: 0;
   z-index: 1;
   width: 100%;
-  margin: 0;
-  padding: 0;
   border: 0;
-  border-radius: 0.5rem;
+  border-radius: 9px;
   background: transparent;
   cursor: pointer;
 }
 .seq-hit:hover {
-  background: rgb(126 34 206 / 0.06);
+  background: rgb(255 255 255 / 0.04);
 }
 .seq-live .seq-controls {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 1rem;
-  margin-top: 0.5rem;
+  gap: 16px;
+  margin-top: 8px;
 }
-.seq-wrap .seq-controls button {
-  width: auto;
-  margin: 0;
-  padding: 0.4rem 1.1rem;
+.seq-controls button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 .seq-controls span {
-  min-width: 4rem;
-  color: var(--pico-muted-color);
+  min-width: 64px;
+  color: #a0a3a9;
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
 .seq-live .seq-panel {
   display: block;
-  min-height: 9rem;
-  max-width: var(--measure);
-  margin: 1rem auto 0;
-  padding: 1rem 1.25rem;
-  border: 1px solid var(--pico-muted-border-color);
-  border-radius: 0.75rem;
-  background: var(--pico-card-background-color);
+  min-height: 160px;
+  max-width: 680px;
+  margin: 24px auto 0;
+  padding: 22px 24px;
+  border-radius: 14px;
+  background: #232427;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1);
 }
-.seq-panel h3 {
-  margin-bottom: 0.4rem;
-  font-size: 1.05rem;
+.wb-page .seq-panel p {
+  padding-top: 4px;
+  color: #b5b7bc;
 }
-.seq-panel p {
-  margin-bottom: 0.4rem;
+.wb-page .seq-panel .seq-panel-step {
+  padding: 0 0 4px;
+  color: #a0a3a9;
+  font-size: 14px;
 }
-.seq-panel-step {
-  color: var(--pico-muted-color);
-  font-size: 0.8rem;
-}
-.seq-code {
-  color: var(--seq-bad);
-  font-weight: 600;
-}
-.seq-more {
-  max-width: var(--measure);
-  margin-top: var(--space-block);
+.wb-page .seq-panel .seq-code {
+  color: var(--no);
 }
 @media (max-width: 575px) {
   .seq-lanes span {
-    font-size: 0.75rem;
+    font-size: 13px;
   }
   .seq-label {
-    font-size: 0.7rem;
+    font-size: 11.5px;
     /* A label such as "303 ?connection=…" has no space to wrap at. */
     overflow-wrap: anywhere;
-  }
-}
-
-/* ── Screenshots of the guide ── */
-.screens {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-gap);
-  align-items: start;
-  margin-top: var(--space-block);
-}
-.screens figure {
-  margin: 0;
-}
-.screens img {
-  display: block;
-  width: 100%;
-  height: auto;
-  border: 1px solid var(--pico-muted-border-color);
-  border-radius: 0.75rem;
-}
-.screens figcaption {
-  margin-top: 0.5rem;
-  color: var(--pico-muted-color);
-  font-size: 0.9rem;
-}
-@media (max-width: 767px) {
-  .screens {
-    grid-template-columns: minmax(0, 1fr);
   }
 }

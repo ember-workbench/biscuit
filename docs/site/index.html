@@ -17,7 +17,7 @@
       name="description"
       content="Biscuit connects an app and its agents to GitHub, Slack, Linear, Notion, Benchdog, Kiln and Lumberyard. Each connector action is a typed tool for an agent SDK or an MCP client. A Postgres mirror keeps a linked, searchable copy of the data. You host it. A 0.x preview."
     />
-    <meta name="theme-color" content="#0b0b14" />
+    <meta name="theme-color" content="#1b1c1e" />
     <link rel="canonical" href="https://ember-workbench.dev/biscuit/" />
     <!-- Link previews (Slack, X, LinkedIn, iMessage). The card's source is _src/social-card.html. -->
     <meta property="og:type" content="website" />
@@ -39,21 +39,13 @@
       content="Biscuit: connect your agents to the services your team uses."
     />
     <meta name="twitter:card" content="summary_large_image" />
-    <link
-      rel="stylesheet"
-      href="https://cdn.jsdelivr.net/npm/@picocss/pico@2.0.6/css/pico.min.css"
-    />
-    <!-- Code blocks are dark in both schemes, like an editor, so one theme. -->
-    <link
-      rel="stylesheet"
-      href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css"
-    />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400..500&family=Mona+Sans:wght@400..700&display=swap"
     />
+    <link rel="stylesheet" href="workbench-landing.css" />
     <link rel="stylesheet" href="site.css" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="alternate" type="text/plain" href="llms.txt" title="llms.txt" />
@@ -62,320 +54,405 @@
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to the content</a>
-    <nav class="site-nav" aria-label="Site">
-      <div class="container">
-        <ul>
-          <li class="brand">
-            <a href="./" class="brand-link"
-              ><img src="logo.svg" alt="" width="28" height="28" /><strong>Biscuit</strong></a
-            >
-          </li>
-        </ul>
-        <ul>
-          <li class="wide-only"><a href="#why">Why</a></li>
-          <li class="wide-only"><a href="#how">How it works</a></li>
-          <li class="wide-only"><a href="#oauth">OAuth</a></li>
-          <li><a href="#connectors">Connectors</a></li>
-          <li class="wide-only"><a href="#packages">Packages</a></li>
-          <li><a href="guide/">Guide</a></li>
-          <li><a href="https://github.com/ember-workbench/biscuit">GitHub</a></li>
-        </ul>
-      </div>
-    </nav>
+    <!-- workbench-header: written by scripts/workbench-footer/footer.mjs; do not edit -->
+    <!-- prettier-ignore -->
+    <header class="wb-header">
+<div class="wb-bar">
+<a class="wb-home" href="https://ember-workbench.dev/"><img src="https://ember-workbench.dev/images/logo.svg" alt="" width="26" height="26"><span>Ember Workbench</span></a>
+<a class="wb-tool" href="./"><img src="logo.svg" alt="" width="26" height="26">Biscuit</a>
+<nav class="wb-nav" aria-label="Site">
+<ul>
+<li><a href="https://ember-workbench.dev/#tools">Tools</a></li>
+<li><a href="guide/">Guide</a></li>
+<li><a href="https://github.com/ember-workbench/biscuit">GitHub</a></li>
+</ul>
+</nav>
+<a class="wb-search" data-workbench-search="header" href="https://ember-workbench.dev/?q=" aria-label="Search this site and the Workbench"><svg viewBox="0 0 22 22" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="9.5" cy="9.5" r="6.5"/><path d="M14.5 14.5 20 20"/></svg><span class="wb-search-label">Search</span><span class="wb-search-key" aria-hidden="true"></span></a>
+<details class="wb-menu">
+<summary>Menu</summary>
+<nav aria-label="Site menu">
+<ul>
+<li><a href="https://ember-workbench.dev/#tools">Tools</a></li>
+<li><a href="guide/">Guide</a></li>
+<li><a href="https://github.com/ember-workbench/biscuit">GitHub</a></li>
+</ul>
+</nav>
+</details>
+</div>
+</header>
+    <!-- /workbench-header -->
 
-    <header class="hero-band">
-      <div class="wood" aria-hidden="true"></div>
-      <script>
-        // A new wood grain on each load: a random seed and grain size.
-        ;(() => {
-          const wood = document.currentScript.previousElementSibling
-          const s = Math.floor(Math.random() * 10000)
-          const f = `${(0.0004 + Math.random() * 0.0004).toFixed(5)} ${(0.007 + Math.random() * 0.005).toFixed(4)}`
-          const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='900' viewBox='0 0 1600 900' preserveAspectRatio='none'><filter id='g' x='0' y='0' width='100%' height='100%'><feTurbulence type='fractalNoise' baseFrequency='${f}' numOctaves='2' seed='${s}'/><feColorMatrix type='matrix' values='0 0 0 0 1  0 0 0 0 0.83  0 0 0 0 0.64  1 0 0 0 0'/><feComponentTransfer><feFuncA type='table' tableValues='0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0'/></feComponentTransfer></filter><rect width='1600' height='900' filter='url(#g)'/></svg>`
-          wood.style.backgroundImage = `url("data:image/svg+xml;utf8,${encodeURIComponent(svg)}")`
-        })()
-      </script>
-      <div class="container hero">
-        <div class="hero-copy">
-          <p class="eyebrow">Connectors for agents and Ember apps · 0.x preview</p>
-          <h1>
-            Connect your agents to
-            <span class="gradient-text">the services your team uses</span>.
-          </h1>
-          <p class="hero-sub">
+    <div class="wb-page" style="--a: #8f3fd4; --at: #c195e7">
+      <header class="px top" id="top">
+        <h1>Connect your agents to the services your team uses</h1>
+        <div>
+          <p class="s2">
             Biscuit is a library and a server runtime that you host. Each service is a connector,
-            and each connector action is a typed tool for an agent SDK or an MCP client. A Postgres
-            mirror keeps a linked, searchable copy of the data. Your app owns the policy for each
-            write and each query.
+            and each connector action is a typed tool for an agent SDK or an MCP client.
           </p>
           <div class="hero-actions">
-            <a href="guide/" role="button">Read the guide</a>
-            <a href="https://github.com/ember-workbench/biscuit" role="button" class="ghost"
-              >GitHub</a
-            >
+            <a class="b1" href="guide/">Read the guide</a>
+            <a class="b2" href="https://github.com/ember-workbench/biscuit">GitHub</a>
           </div>
-          <div class="install" tabindex="0" role="group" aria-label="The command that gets Biscuit">
-            <span class="prompt" aria-hidden="true">$</span>
-            <code>npm install @biscuit-ts/core</code>
-          </div>
-          <p class="install-note">
-            Biscuit is a 0.x preview. The API can change in each release. To own a connector, copy
-            its source into your app with <a href="#install">the CLI</a>.
-          </p>
+          <p class="m2 hero-note">A 0.x preview. The API can change in each release.</p>
         </div>
-
-        <figure class="hero-art">
-          <div
-            class="art"
-            role="img"
-            aria-label="Two tool calls of an agent. The first call, biscuit_links, reads the mirror: it returns the link between GitHub pull request 42 and a Slack message that has the URL of the pull request. The second call, slack_chat_postMessage, is a public write: it did not run, and it waits for a person to approve it."
-          >
-            <div class="art-bar">
-              <span class="dot"></span>
-              <span>release-bot</span>
-              <span class="right">tools from @biscuit-ts/tools</span>
+      </header>
+      <div
+        class="stage"
+        role="img"
+        aria-label="A drawing of an app that uses Biscuit. Four connections show their sync status. GitHub pull request 42 has a link, mentions, to a Slack message that has its URL. A message that release-bot wants to post waits for a person. Each tag names a part."
+      >
+        <div class="in14">
+          <div class="fg" style="height: 600px">
+            <div class="a lr" style="left: 0; top: 0; bottom: 0; width: 380px">
+              <div class="r sb lb" style="height: 58px; padding: 0 18px; gap: 14px">
+                <h4 style="font-size: 18px; letter-spacing: -0.012em; white-space: nowrap">
+                  Connections
+                </h4>
+                <span class="r" style="gap: 8px"><span class="pb">Connect</span></span>
+              </div>
+              <div class="r lt" style="gap: 13px; height: 68px; padding: 0 20px">
+                <span
+                  class="f3 q"
+                  style="
+                    flex: none;
+                    display: grid;
+                    place-items: center;
+                    width: 38px;
+                    height: 38px;
+                    border-radius: 10px;
+                    font-size: 15px;
+                  "
+                  >G</span
+                ><span style="flex: 1; line-height: 1.35"
+                  ><b class="q" style="font-size: 15px">GitHub</b
+                  ><span class="r ok" style="gap: 6px; font-size: 13px"
+                    ><span class="d" style="width: 7px; height: 7px"></span>Connected</span
+                  ></span
+                ><span class="m num" style="font-size: 13px">214 pull requests</span>
+              </div>
+              <div class="r lt" style="gap: 13px; height: 68px; padding: 0 20px">
+                <span
+                  class="f3 q"
+                  style="
+                    flex: none;
+                    display: grid;
+                    place-items: center;
+                    width: 38px;
+                    height: 38px;
+                    border-radius: 10px;
+                    font-size: 15px;
+                  "
+                  >S</span
+                ><span style="flex: 1; line-height: 1.35"
+                  ><b class="q" style="font-size: 15px">Slack</b
+                  ><span class="r ok" style="gap: 6px; font-size: 13px"
+                    ><span class="d" style="width: 7px; height: 7px"></span>Connected</span
+                  ></span
+                ><span class="m num" style="font-size: 13px">38 channels</span>
+              </div>
+              <div class="r lt" style="gap: 13px; height: 68px; padding: 0 20px">
+                <span
+                  class="f3 q"
+                  style="
+                    flex: none;
+                    display: grid;
+                    place-items: center;
+                    width: 38px;
+                    height: 38px;
+                    border-radius: 10px;
+                    font-size: 15px;
+                  "
+                  >L</span
+                ><span style="flex: 1; line-height: 1.35"
+                  ><b class="q" style="font-size: 15px">Linear</b
+                  ><span class="r wa" style="gap: 6px; font-size: 13px"
+                    ><span class="d" style="width: 7px; height: 7px"></span>Syncing</span
+                  ></span
+                ><span class="m num" style="font-size: 13px">1,204 of 2,960</span>
+              </div>
+              <div class="r lt" style="gap: 13px; height: 68px; padding: 0 20px">
+                <span
+                  class="f3 q"
+                  style="
+                    flex: none;
+                    display: grid;
+                    place-items: center;
+                    width: 38px;
+                    height: 38px;
+                    border-radius: 10px;
+                    font-size: 15px;
+                  "
+                  >N</span
+                ><span style="flex: 1; line-height: 1.35"
+                  ><b class="q" style="font-size: 15px">Notion</b
+                  ><span class="r no" style="gap: 6px; font-size: 13px"
+                    ><span class="d" style="width: 7px; height: 7px"></span>Needs a new
+                    sign-in</span
+                  ></span
+                ><span class="m num" style="font-size: 13px"></span>
+              </div>
+              <div class="lt" style="padding: 20px">
+                <p class="s" style="margin: 0; line-height: 1.55">
+                  The mirror runs in your own Postgres. No token reaches the browser, a log or a
+                  tool result.
+                </p>
+              </div>
             </div>
-            <div class="art-step">
-              <div class="art-call">
-                <span class="tool">biscuit_links</span>
-                <span class="args"
-                  >{ connector: <b>"github"</b>, type: <b>"pull_request"</b>, id:
-                  <b>"42"</b> }</span
-                >
+            <div class="a dots f0" style="left: 380px; right: 0; top: 0; bottom: 0">
+              <svg class="a" style="inset: 0" width="660" height="600" aria-hidden="true">
+                <path
+                  d="M178 178C178 232 420 190 420 246"
+                  fill="none"
+                  stroke="var(--a)"
+                  stroke-width="2.5"
+                />
+              </svg>
+              <div class="a bx" style="left: 40px; top: 40px; width: 380px; padding: 16px 18px">
+                <p class="m" style="margin: 0 0 5px; font-size: 13px">GitHub pull request</p>
+                <b class="q" style="font-size: 16px">#42 Retry the webhook after a 429</b>
+                <p class="mo m" style="margin: 5px 0 0">acme/app</p>
+                <p class="r ok" style="gap: 7px; margin: 10px 0 0; font-size: 13.5px">
+                  <span class="d"></span>Open
+                </p>
               </div>
-              <div class="art-link">
-                <div class="art-record">
-                  <span class="kind">github · pull_request</span>
-                  <span class="title">#42 Retry the webhook after a 429</span>
-                  <span class="meta">acme/app · open</span>
-                </div>
-                <span class="art-wafer">mentions</span>
-                <div class="art-record">
-                  <span class="kind">slack · message</span>
-                  <span class="title">#releases</span>
-                  <span class="meta">Who can review <b>acme/app/pull/42</b>?</span>
-                </div>
+              <div class="a bx" style="left: 240px; top: 246px; width: 380px; padding: 16px 18px">
+                <p class="m" style="margin: 0 0 5px; font-size: 13px">Slack message in #releases</p>
+                <p style="margin: 0; font-size: 15px; line-height: 1.5">
+                  Who can review
+                  <span class="ac" style="text-decoration: underline; text-underline-offset: 3px"
+                    >acme/app/pull/42</span
+                  >?
+                </p>
               </div>
-            </div>
-            <div class="art-step">
-              <div class="art-call">
-                <span class="tool">slack_chat_postMessage</span>
-                <span class="args">{ channel: <b>"C1"</b>, text: <b>"Shipped."</b> }</span>
-              </div>
-              <div class="art-pending">
-                <div class="row">
-                  <span class="state">pending_approval</span>
-                  <span class="risk">risk: public</span>
+              <span
+                class="a bx mo ac"
+                style="left: 262px; top: 199px; padding: 4px 10px; background: var(--f1)"
+                >mentions</span
+              >
+              <div class="a bx" style="left: 40px; right: 40px; bottom: 36px; padding: 18px 20px">
+                <div class="r sb">
+                  <b class="q" style="font-size: 15.5px">release-bot wants to post in #releases</b
+                  ><span class="wa">waits for you</span>
                 </div>
-                <p>This write did NOT run. It waits for a person to approve it.</p>
-                <div class="art-buttons">
-                  <span class="primary">Approve</span>
-                  <span>Reject</span>
+                <p class="cd" style="margin: 12px 0; padding: 11px 14px; font-size: 15px">
+                  Shipped.
+                </p>
+                <div class="r sb">
+                  <span class="r" style="gap: 8px"
+                    ><span class="pb">Approve</span><span class="sbn">Reject</span></span
+                  ><span class="mo m">slack_chat_postMessage</span>
                 </div>
               </div>
             </div>
           </div>
-          <figcaption>
-            A drawing of two tool calls: a read of the mirror, and a public write that waits for
-            approval. The <a href="guide/#/demo">demo</a> in the guide runs these calls against fake
-            services.
-          </figcaption>
-        </figure>
+          <span class="tg tl_" style="top: 17px; height: 24px"
+            ><code>&lt;BiscuitConnect&gt;</code></span
+          ><span class="wire" style="left: 192px; top: 29px; width: 17px"></span
+          ><span class="pin" style="left: 205px; top: 25px"></span
+          ><span class="tg tl_" style="top: 216px; height: 24px">sync status</span
+          ><span class="wire" style="left: 192px; top: 228px; width: 17px"></span
+          ><span class="pin" style="left: 205px; top: 224px"></span
+          ><span class="tg tr_" style="top: 84px; height: 24px">the mirror</span
+          ><span class="wire" style="left: 1002px; top: 96px; width: 246px"></span
+          ><span class="pin" style="left: 998px; top: 92px"></span
+          ><span class="tg tr_" style="top: 200px; height: 24px">link pass</span
+          ><span class="wire" style="left: 934px; top: 212px; width: 314px"></span
+          ><span class="pin" style="left: 930px; top: 208px"></span
+          ><span class="tg tr_" style="top: 278px; height: 24px"><code>biscuit_links</code></span
+          ><span class="wire" style="left: 1202px; top: 290px; width: 46px"></span
+          ><span class="pin" style="left: 1198px; top: 286px"></span
+          ><span class="tg tr_" style="top: 458px; height: 24px"><code>pending_approval</code></span
+          ><span class="wire" style="left: 1202px; top: 470px; width: 46px"></span
+          ><span class="pin" style="left: 1198px; top: 466px"></span>
+        </div>
       </div>
-    </header>
-
-    <main class="container" id="main">
-      <section id="why">
-        <p class="eyebrow">Why</p>
-        <h2>
-          Why Biscuit exists<a
-            class="section-link"
-            href="#why"
-            aria-label="Link to “Why Biscuit exists”"
-            >#</a
-          >
-        </h2>
-        <p>
-          An agent in an Ember app needs the tools of the team. A connector platform sends your
-          tokens through another company. A plain MCP server reaches one service and joins no
-          records. Biscuit exists for four reasons.
-        </p>
-        <div class="features four">
-          <article>
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-              <path d="M8 4H6a2 2 0 0 0-2 2v3a2 2 0 0 1-2 3 2 2 0 0 1 2 3v3a2 2 0 0 0 2 2h2" />
-              <path d="M16 4h2a2 2 0 0 1 2 2v3a2 2 0 0 0 2 3 2 2 0 0 0-2 3v3a2 2 0 0 1-2 2h-2" />
-            </svg>
-            <h3>Typed data for Ember</h3>
-            <p>
-              Each action has a typed input and a typed output. Codegen writes the types from the
-              schema of the service. The plan gives an Ember app plain typed objects, and WarpDrive
-              records through Millwork.
-            </p>
-          </article>
-          <article>
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-              <rect x="3" y="4" width="18" height="7" rx="2" />
-              <rect x="3" y="13" width="18" height="7" rx="2" />
-              <path d="M7 7.5h.01M7 16.5h.01" />
-            </svg>
-            <h3>You host it, with your data</h3>
-            <p>
-              Biscuit runs in your stack, with your Postgres database. The store encrypts each
-              token. No token reaches the browser, a log or a tool result.
-            </p>
-          </article>
-          <article>
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-              <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" />
-              <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
-            </svg>
-            <h3>A mirror with links across services</h3>
-            <p>
-              The mirror keeps a searchable copy of the data of each connection. The link pass finds
-              the URL of a pull request in a Slack message and stores a link. A rule such as "match
-              by email" joins the people of two services.
-            </p>
-          </article>
-          <article>
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-              <rect x="3" y="4" width="18" height="16" rx="2" />
-              <path d="M3 9h18M7 13h6M7 16.5h10" />
-            </svg>
-            <h3>Generated UI for agents</h3>
-            <p>
-              <code>@biscuit-ts/marquetry</code> is a Marquetry catalog. It has a card for a record,
-              a list of linked records and an approval card.
-            </p>
-          </article>
-        </div>
-      </section>
-
-      <section id="for">
-        <p class="eyebrow">Users</p>
-        <h2>
-          Who Biscuit is for<a
-            class="section-link"
-            href="#for"
-            aria-label="Link to “Who Biscuit is for”"
-            >#</a
-          >
-        </h2>
-        <p>
-          Biscuit is for agents first. By default an agent gets seven tools: two that find and run
-          an action, and five that read the mirror.
-        </p>
-        <div class="features three">
-          <article>
-            <h3>An agent author</h3>
-            <p>
-              Pass the tools to the Anthropic SDK, the OpenAI SDK or the Vercel AI SDK. An MCP
-              client gets the same tools. A write that needs approval returns
-              <code>pending</code>, and the agent tells the user.
-            </p>
-          </article>
-          <article>
-            <h3>An Ember developer</h3>
-            <p>
-              Run the web process and the worker beside your app. Write the policy in your own code.
-              The Ember addon has a connect flow, a sync status panel and an approval card.
-            </p>
-          </article>
-          <article>
-            <h3>A connector author</h3>
-            <p>
-              Generate the base of a connector from an OpenAPI or a GraphQL schema. Write the
-              important actions by hand with <code>defineAction</code>. A third-party connector is a
-              plain npm package.
-            </p>
-          </article>
-        </div>
-      </section>
-
-      <section id="how">
-        <p class="eyebrow">How it works</p>
-        <h2>
-          How Biscuit works<a
-            class="section-link"
-            href="#how"
-            aria-label="Link to “How Biscuit works”"
-            >#</a
-          >
-        </h2>
-        <p>
-          A connector knows one service: its auth, types, actions, webhooks and sync. The runtime
-          runs each action for a caller, through the policy of your app.
-        </p>
-        <ol class="steps">
-          <li>
-            <h3>Connectors become typed tools and an MCP server</h3>
-            <p>
-              Codegen writes one action for each operation of the service schema. Each action has a
-              risk label: <code>read</code>, <code>write</code>, <code>destructive</code> or
-              <code>public</code>. <code>createTools</code> turns the actions into tools, and
-              <code>createMcpHandler</code> serves the same tools over Streamable HTTP.
-            </p>
-          </li>
-          <li>
-            <h3>A Postgres mirror holds the data</h3>
-            <p>
-              A new connection backfills. Webhooks and polling keep the mirror current. An agent
-              reads it with <code>biscuit_query</code>, <code>biscuit_search</code>,
-              <code>biscuit_get_record</code> and <code>biscuit_links</code>. There is no SQL tool.
-            </p>
-          </li>
-          <li>
-            <h3>Your app owns the policy</h3>
-            <p>
-              <code>approveWrite</code> answers <code>run</code>, <code>ask</code> or
-              <code>refuse</code> for each write. <code>filterQuery</code> says what a caller can
-              see. With no policy, Biscuit refuses each write. It also refuses each query in
-              production mode.
-            </p>
-          </li>
-          <li>
-            <h3>Two processes share one store</h3>
-            <p>
-              The web process handles OAuth, webhooks, the API and MCP. It can run as functions. The
-              worker process runs the backfill and the polling. The two share the Postgres store and
-              nothing else.
-            </p>
-          </li>
-        </ol>
-      </section>
-
-      <section id="oauth">
-        <p class="eyebrow">OAuth</p>
-        <h2>
-          How a person connects a service<a
-            class="section-link"
-            href="#oauth"
-            aria-label="Link to “How a person connects a service”"
-            >#</a
-          >
-        </h2>
-        <p>
-          The web process runs the OAuth flow for each connector. The flow has three parties: the
-          browser, the web process of your app, and the service (for example GitHub or Slack). Each
-          step below is in <code>@biscuit-ts/server</code> and <code>@biscuit-ts/core</code>. Pick a
-          path, then step through it.
-        </p>
-        <div class="seq-wrap" data-seq>
-          <div class="seq-scenarios">
-            <button type="button" data-seq-scenario="success">Success</button>
-            <button type="button" data-seq-scenario="wrong-browser">A different browser</button>
-            <button type="button" data-seq-scenario="bad-state">A bad state</button>
-            <button type="button" data-seq-scenario="refused">The person says no</button>
-            <button type="button" data-seq-scenario="upstream">The exchange fails</button>
+      <p class="px more1">
+        This is a drawing. The <a href="guide/#/demo">demo</a> in the guide runs the search, the
+        link and the approval against fake services.
+      </p>
+      <main id="main">
+        <section class="px scn" id="why">
+          <h2>
+            Why Biscuit exists<a
+              class="section-link"
+              href="#why"
+              aria-label="Link to “Why Biscuit exists”"
+              >#</a
+            >
+          </h2>
+          <p class="sub">
+            An agent in an Ember app needs the tools of the team. A connector platform sends your
+            tokens through another company. A plain MCP server reaches one service and joins no
+            records. Biscuit exists for four reasons.
+          </p>
+          <div class="win">
+            <div class="pn p2">
+              <div>
+                <h3>Typed data for Ember</h3>
+                <p>
+                  Each action has a typed input and a typed output. Codegen writes the types from
+                  the schema of the service. The plan gives an Ember app plain typed objects, and
+                  WarpDrive records through Millwork.
+                </p>
+              </div>
+              <div>
+                <h3>You host it, with your data</h3>
+                <p>
+                  Biscuit runs in your stack, with your Postgres database. The store encrypts each
+                  token. No token reaches the browser, a log or a tool result.
+                </p>
+              </div>
+              <div>
+                <h3>A mirror with links across services</h3>
+                <p>
+                  The mirror keeps a searchable copy of the data of each connection. The link pass
+                  finds the URL of a pull request in a Slack message and stores a link. A rule such
+                  as "match by email" joins the people of two services.
+                </p>
+              </div>
+              <div>
+                <h3>Generated UI for agents</h3>
+                <p>
+                  <code>@biscuit-ts/marquetry</code> is a Marquetry catalog. It has a card for a
+                  record, a list of linked records and an approval card.
+                </p>
+              </div>
+            </div>
           </div>
-          <div class="seq-lanes" aria-hidden="true">
-            <span>Browser</span>
-            <span>Your app</span>
-            <span>The service</span>
+        </section>
+
+        <section class="px scn" id="for">
+          <h2>
+            Who Biscuit is for<a
+              class="section-link"
+              href="#for"
+              aria-label="Link to “Who Biscuit is for”"
+              >#</a
+            >
+          </h2>
+          <p class="sub">
+            Biscuit is for agents first. By default an agent gets seven tools: two that find and run
+            an action, and five that read the mirror.
+          </p>
+          <div class="win">
+            <div class="pn p3">
+              <div>
+                <h3>An agent author</h3>
+                <p>
+                  Pass the tools to the Anthropic SDK, the OpenAI SDK or the Vercel AI SDK. An MCP
+                  client gets the same tools. A write that needs approval returns
+                  <code>pending</code>, and the agent tells the user.
+                </p>
+              </div>
+              <div>
+                <h3>An Ember developer</h3>
+                <p>
+                  Run the web process and the worker beside your app. Write the policy in your own
+                  code. The Ember addon has a connect flow, a sync status panel and an approval
+                  card.
+                </p>
+              </div>
+              <div>
+                <h3>A connector author</h3>
+                <p>
+                  Generate the base of a connector from an OpenAPI or a GraphQL schema. Write the
+                  important actions by hand with <code>defineAction</code>. A third-party connector
+                  is a plain npm package.
+                </p>
+              </div>
+            </div>
           </div>
-          <!-- The success path. scripts/site-sequence.test.mjs checks it against sequence.js. -->
-          <!-- prettier-ignore -->
-          <ol class="seq">
+        </section>
+
+        <section class="px scn" id="how">
+          <div class="lft">
+            <div>
+              <h2>
+                How Biscuit works<a
+                  class="section-link"
+                  href="#how"
+                  aria-label="Link to “How Biscuit works”"
+                  >#</a
+                >
+              </h2>
+              <p class="sub">
+                A connector knows one service: its auth, types, actions, webhooks and sync. The
+                runtime runs each action for a caller, through the policy of your app.
+              </p>
+            </div>
+            <ol class="ls">
+              <li>
+                <h3>Connectors become typed tools and an MCP server</h3>
+                <p>
+                  Codegen writes one action for each operation of the service schema. Each action
+                  has a risk label: <code>read</code>, <code>write</code>,
+                  <code>destructive</code> or <code>public</code>. <code>createTools</code> turns
+                  the actions into tools, and <code>createMcpHandler</code> serves the same tools
+                  over Streamable HTTP.
+                </p>
+              </li>
+              <li>
+                <h3>A Postgres mirror holds the data</h3>
+                <p>
+                  A new connection backfills. Webhooks and polling keep the mirror current. An agent
+                  reads it with <code>biscuit_query</code>, <code>biscuit_search</code>,
+                  <code>biscuit_get_record</code> and <code>biscuit_links</code>. There is no SQL
+                  tool.
+                </p>
+              </li>
+              <li>
+                <h3>Your app owns the policy</h3>
+                <p>
+                  <code>approveWrite</code> answers <code>run</code>, <code>ask</code> or
+                  <code>refuse</code> for each write. <code>filterQuery</code> says what a caller
+                  can see. With no policy, Biscuit refuses each write. It also refuses each query in
+                  production mode.
+                </p>
+              </li>
+              <li>
+                <h3>Two processes share one store</h3>
+                <p>
+                  The web process handles OAuth, webhooks, the API and MCP. It can run as functions.
+                  The worker process runs the backfill and the polling. The two share the Postgres
+                  store and nothing else.
+                </p>
+              </li>
+            </ol>
+          </div>
+        </section>
+
+        <section class="px scn" id="oauth">
+          <h2>
+            How a person connects a service<a
+              class="section-link"
+              href="#oauth"
+              aria-label="Link to “How a person connects a service”"
+              >#</a
+            >
+          </h2>
+          <p class="sub">
+            The web process runs the OAuth flow for each connector. The flow has three parties: the
+            browser, the web process of your app, and the service (for example GitHub or Slack).
+            Each step below is in <code>@biscuit-ts/server</code> and <code>@biscuit-ts/core</code>.
+            Pick a path, then step through it.
+          </p>
+          <div class="seq-wrap" data-seq>
+            <div class="seq-scenarios">
+              <button type="button" data-seq-scenario="success">Success</button>
+              <button type="button" data-seq-scenario="wrong-browser">A different browser</button>
+              <button type="button" data-seq-scenario="bad-state">A bad state</button>
+              <button type="button" data-seq-scenario="refused">The person says no</button>
+              <button type="button" data-seq-scenario="upstream">The exchange fails</button>
+            </div>
+            <div class="seq-lanes" aria-hidden="true">
+              <span>Browser</span>
+              <span>Your app</span>
+              <span>The service</span>
+            </div>
+            <!-- The success path. scripts/site-sequence.test.mjs checks it against sequence.js. -->
+            <!-- prettier-ignore -->
+            <ol class="seq">
             <li class="seq-step from-browser to-app span-2 dir-right">
               <span class="seq-label"><span class="seq-n">1</span> POST /start</span>
               <p class="seq-detail"><strong>The person clicks Connect.</strong> <code>&lt;BiscuitConnect&gt;</code> calls <code>POST /connections/:connector/start</code>. <code>canManageConnections</code> and <code>canSetConnectionSettings</code> check the caller.</p>
@@ -425,166 +502,173 @@
               <p class="seq-detail"><strong>The browser comes back.</strong> With <code>afterConnect</code> set, the browser goes there with the id of the connection. Without it, the answer is JSON.</p>
             </li>
           </ol>
-          <div class="seq-controls">
-            <button type="button" class="outline" data-seq-back>Back</button>
-            <span data-seq-count aria-hidden="true"></span>
-            <button type="button" data-seq-next>Next</button>
+            <div class="seq-controls">
+              <button type="button" class="b2" data-seq-back>Back</button>
+              <span data-seq-count aria-hidden="true"></span>
+              <button type="button" class="b1" data-seq-next>Next</button>
+            </div>
+            <div class="seq-panel" aria-live="polite"></div>
           </div>
-          <div class="seq-panel" aria-live="polite"></div>
-        </div>
-        <p class="seq-more">
-          Two more paths need no redirect. A person can paste a token (<code
-            >POST /connections/:connector/token</code
-          >). When a token expires, the runtime refreshes it one time for each connection. If the
-          service refuses the refresh, the connection goes to <code>needs-reauth</code>.
-        </p>
-        <script type="module" src="sequence.js"></script>
-      </section>
+          <p class="seq-more">
+            Two more paths need no redirect. A person can paste a token (<code
+              >POST /connections/:connector/token</code
+            >). When a token expires, the runtime refreshes it one time for each connection. If the
+            service refuses the refresh, the connection goes to <code>needs-reauth</code>.
+          </p>
+          <script type="module" src="sequence.js"></script>
+        </section>
 
-      <section id="connectors">
-        <p class="eyebrow">Connectors</p>
-        <h2>
-          Seven connectors<a
-            class="section-link"
-            href="#connectors"
-            aria-label="Link to “Seven connectors”"
-            >#</a
-          >
-        </h2>
-        <p>
-          No connector has a release yet. The table shows what each connector does in the 0.x
-          preview, and what it cannot do.
-        </p>
-        <div class="table-wrap" tabindex="0" role="region" aria-label="The connectors">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Service</th>
-                <th scope="col">Package</th>
-                <th scope="col">What the connector does</th>
-                <th scope="col">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row">GitHub</th>
-                <td><code>@biscuit-ts/github</code></td>
-                <td>Reads and writes. The actions come from the GitHub OpenAPI description.</td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-              <tr>
-                <th scope="row">Slack</th>
-                <td><code>@biscuit-ts/slack</code></td>
-                <td>
-                  Reads and writes. Slack has no current OpenAPI file, so the actions come from the
-                  types of the Slack Web API SDK.
-                </td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-              <tr>
-                <th scope="row">Linear</th>
-                <td><code>@biscuit-ts/linear</code></td>
-                <td>Reads and writes. The actions come from the Linear GraphQL schema.</td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-              <tr>
-                <th scope="row">Notion</th>
-                <td><code>@biscuit-ts/notion</code></td>
-                <td>
-                  Reads and writes. The actions come from the endpoint definitions of the Notion
-                  SDK.
-                </td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-              <tr>
-                <th scope="row">Benchdog</th>
-                <td><code>@biscuit-ts/benchdog</code></td>
-                <td>The feature flags and experiments of a Benchdog server.</td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-              <tr>
-                <th scope="row">Kiln</th>
-                <td><code>@biscuit-ts/kiln</code></td>
-                <td>
-                  Read only. Kiln has no data API, so the connector reads GitHub and
-                  <code>links.json</code>.
-                </td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-              <tr>
-                <th scope="row">Lumberyard</th>
-                <td><code>@biscuit-ts/lumberyard</code></td>
-                <td>Read only. Lumberyard has no write API for machines today.</td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p>
-          You register your own OAuth app with each service. Biscuit has no shared app and no hosted
-          service.
-        </p>
-      </section>
+        <section class="px scn" id="connectors">
+          <h2>
+            Seven connectors<a
+              class="section-link"
+              href="#connectors"
+              aria-label="Link to “Seven connectors”"
+              >#</a
+            >
+          </h2>
+          <p class="sub">
+            Version 0.1.0 of each connector is on npm. The table shows what each connector does in
+            the 0.x preview, and what it cannot do.
+          </p>
+          <div class="tbl" tabindex="0" role="region" aria-label="The connectors">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Service</th>
+                  <th scope="col">Package</th>
+                  <th scope="col">What the connector does</th>
+                  <th scope="col">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">GitHub</th>
+                  <td><code>@biscuit-ts/github</code></td>
+                  <td>Reads and writes. The actions come from the GitHub OpenAPI description.</td>
+                  <td>In the repo</td>
+                </tr>
+                <tr>
+                  <th scope="row">Slack</th>
+                  <td><code>@biscuit-ts/slack</code></td>
+                  <td>
+                    Reads and writes. Slack has no current OpenAPI file, so the actions come from
+                    the types of the Slack Web API SDK.
+                  </td>
+                  <td>In the repo</td>
+                </tr>
+                <tr>
+                  <th scope="row">Linear</th>
+                  <td><code>@biscuit-ts/linear</code></td>
+                  <td>Reads and writes. The actions come from the Linear GraphQL schema.</td>
+                  <td>In the repo</td>
+                </tr>
+                <tr>
+                  <th scope="row">Notion</th>
+                  <td><code>@biscuit-ts/notion</code></td>
+                  <td>
+                    Reads and writes. The actions come from the endpoint definitions of the Notion
+                    SDK.
+                  </td>
+                  <td>In the repo</td>
+                </tr>
+                <tr>
+                  <th scope="row">Benchdog</th>
+                  <td><code>@biscuit-ts/benchdog</code></td>
+                  <td>The feature flags and experiments of a Benchdog server.</td>
+                  <td>In the repo</td>
+                </tr>
+                <tr>
+                  <th scope="row">Kiln</th>
+                  <td><code>@biscuit-ts/kiln</code></td>
+                  <td>
+                    Read only. Kiln has no data API, so the connector reads GitHub and
+                    <code>links.json</code>.
+                  </td>
+                  <td>In the repo</td>
+                </tr>
+                <tr>
+                  <th scope="row">Lumberyard</th>
+                  <td><code>@biscuit-ts/lumberyard</code></td>
+                  <td>Read only. Lumberyard has no write API for machines today.</td>
+                  <td>In the repo</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            You register your own OAuth app with each service. Biscuit has no shared app and no
+            hosted service.
+          </p>
+        </section>
 
-      <section id="code">
-        <p class="eyebrow">Code</p>
-        <h2>
-          Create a Biscuit and give its tools to an agent<a
-            class="section-link"
-            href="#code"
-            aria-label="Link to “Create a Biscuit and give its tools to an agent”"
-            >#</a
-          >
-        </h2>
-        <p>
-          The samples use the API in the repo today. These names come from your app:
-          <code>connectionsOf</code>, <code>client</code>, <code>model</code>,
-          <code>messages</code>, <code>showApprovalCard</code> and <code>admin</code>.
-        </p>
-        <h3>Create the runtime with a policy</h3>
-        <pre><code class="language-typescript">import pg from 'pg'
-import { createBiscuit } from '@biscuit-ts/core'
-import { pgDb, postgresStore } from '@biscuit-ts/store'
-import { envSecrets } from '@biscuit-ts/server'
-import { github } from '@biscuit-ts/github'
-import { slack } from '@biscuit-ts/slack'
+        <section class="px scn" id="code">
+          <h2>
+            Create a Biscuit and give its tools to an agent<a
+              class="section-link"
+              href="#code"
+              aria-label="Link to “Create a Biscuit and give its tools to an agent”"
+              >#</a
+            >
+          </h2>
+          <p class="sub">
+            The samples use the API in the repo today. These names come from your app:
+            <code>connectionsOf</code>, <code>client</code>, <code>model</code>,
+            <code>messages</code>, <code>showApprovalCard</code> and <code>admin</code>.
+          </p>
+          <h3>Create the runtime with a policy</h3>
+          <div class="win">
+            <pre
+              class="cb"
+              tabindex="0"
+            ><code><i class="k">import</i> pg <i class="k">from</i> <i class="t">'pg'</i>
+<i class="k">import</i> { createBiscuit } <i class="k">from</i> <i class="t">'@biscuit-ts/core'</i>
+<i class="k">import</i> { pgDb, postgresStore } <i class="k">from</i> <i class="t">'@biscuit-ts/store'</i>
+<i class="k">import</i> { envSecrets } <i class="k">from</i> <i class="t">'@biscuit-ts/server'</i>
+<i class="k">import</i> { github } <i class="k">from</i> <i class="t">'@biscuit-ts/github'</i>
+<i class="k">import</i> { slack } <i class="k">from</i> <i class="t">'@biscuit-ts/slack'</i>
 
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
-const store = postgresStore({
-  db: pgDb(pool),
-  encryptionKey: process.env.BISCUIT_ENCRYPTION_KEY!,
+<i class="k">const</i> pool = <i class="k">new</i> <i class="n">pg</i>.<i class="f">Pool</i>({ connectionString: process.env.<i class="n">DATABASE_URL</i> })
+<i class="k">const</i> store = <i class="f">postgresStore</i>({
+  db: <i class="f">pgDb</i>(pool),
+  encryptionKey: process.env.<i class="n">BISCUIT_ENCRYPTION_KEY</i>!,
 })
-await store.migrate()
+<i class="k">await</i> store.<i class="f">migrate</i>()
 
-const biscuit = createBiscuit({
+<i class="k">const</i> biscuit = <i class="f">createBiscuit</i>({
   connectors: [github, slack],
   store,
-  secrets: envSecrets(),
-  stateSecret: process.env.BISCUIT_STATE_SECRET!,
+  secrets: <i class="f">envSecrets</i>(),
+  stateSecret: process.env.<i class="n">BISCUIT_STATE_SECRET</i>!,
   policy: {
-    // Biscuit calls this before each action that is not a read.
+    <i class="c">// Biscuit calls this before each action that is not a read.</i>
     approveWrite: ({ action }) =&gt; {
-      if (action.risk === 'write') return { decision: 'run' }
-      if (action.risk === 'public') return { decision: 'ask', reason: 'Other people see this.' }
-      return { decision: 'refuse', reason: 'An agent does not delete.' }
+      <i class="k">if</i> (action.risk === <i class="t">'write'</i>) <i class="k">return</i> { decision: <i class="t">'run'</i> }
+      <i class="k">if</i> (action.risk === <i class="t">'public'</i>) <i class="k">return</i> { decision: <i class="t">'ask'</i>, reason: <i class="t">'Other people see this.'</i> }
+      <i class="k">return</i> { decision: <i class="t">'refuse'</i>, reason: <i class="t">'An agent does not delete.'</i> }
     },
-    // Biscuit calls this before each query of the mirror.
-    filterQuery: (_query, caller) =&gt; ({ connections: connectionsOf(caller) }),
+    <i class="c">// Biscuit calls this before each query of the mirror.</i>
+    filterQuery: (_query, caller) =&gt; ({ connections: <i class="f">connectionsOf</i>(caller) }),
   },
 })</code></pre>
-        <h3>Copy a connector into your app</h3>
-        <p>
-          As with shadcn/ui, you can own the code.
-          <code>npx @biscuit-ts/cli add github-base</code> copies the source of the GitHub connector
-          into your app: auth, sync, webhooks, references and rate limits. Change the copy as
-          necessary. Then give it to <code>createBiscuit</code> in place of <code>github</code>. The
-          copy still uses <code>@biscuit-ts/core</code>, and the REST actions still come from
-          <code>@biscuit-ts/github</code>.
-        </p>
-        <div class="pair">
-          <div>
-            <p class="label-above">Copy it in</p>
-            <pre><code class="language-bash">$ npx @biscuit-ts/cli add github-base
+          </div>
+          <h3>Copy a connector into your app</h3>
+          <p>
+            As with shadcn/ui, you can own the code.
+            <code>npx @biscuit-ts/cli add github-base</code> copies the source of the GitHub
+            connector into your app: auth, sync, webhooks, references and rate limits. Change the
+            copy as necessary. Then give it to <code>createBiscuit</code> in place of
+            <code>github</code>. The copy still uses <code>@biscuit-ts/core</code>, and the REST
+            actions still come from <code>@biscuit-ts/github</code>.
+          </p>
+          <div class="pair">
+            <div>
+              <p class="label-above">Copy it in</p>
+              <div class="win">
+                <pre
+                  class="cb"
+                  tabindex="0"
+                ><code>$ npx @biscuit-ts/cli <i class="f">add</i> github-base
 Created app/biscuit/github/base.ts
 Created app/biscuit/github/auth.ts
 Created app/biscuit/github/hosts.ts
@@ -594,347 +678,466 @@ Created app/biscuit/github/rate-limit.ts
 Created app/biscuit/github/references.ts
 Created app/biscuit/github/sync.ts
 Created app/biscuit/github/webhooks.ts</code></pre>
+              </div>
+            </div>
+            <div>
+              <p class="label-above">Use your copy</p>
+              <div class="win">
+                <pre
+                  class="cb"
+                  tabindex="0"
+                ><code><i class="k">import</i> { githubConnector } <i class="k">from</i> <i class="t">'./app/biscuit/github/base.ts'</i>
+<i class="k">import</i> { actions <i class="k">as</i> issues } <i class="k">from</i> <i class="t">'@biscuit-ts/github/actions/issues'</i>
+<i class="k">import</i> { actions <i class="k">as</i> pulls } <i class="k">from</i> <i class="t">'@biscuit-ts/github/actions/pulls'</i>
+
+<i class="c">// 97 REST actions and the two GraphQL actions</i>
+<i class="k">const</i> github = <i class="f">githubConnector</i>({ actions: [...issues, ...pulls] })
+
+<i class="c">// Then, as above: createBiscuit({ connectors: [github, slack], … })</i></code></pre>
+              </div>
+            </div>
           </div>
-          <div>
-            <p class="label-above">Use your copy</p>
-            <pre><code class="language-typescript">import { githubConnector } from './app/biscuit/github/base.ts'
-import { actions as issues } from '@biscuit-ts/github/actions/issues'
-import { actions as pulls } from '@biscuit-ts/github/actions/pulls'
+          <h3>Give the tools to an agent SDK</h3>
+          <div class="win">
+            <pre
+              class="cb"
+              tabindex="0"
+            ><code><i class="k">import</i> Anthropic <i class="k">from</i> <i class="t">'@anthropic-ai/sdk'</i>
+<i class="k">import</i> { createTools, toAnthropic } <i class="k">from</i> <i class="t">'@biscuit-ts/tools'</i>
 
-// 97 REST actions and the two GraphQL actions
-const github = githubConnector({ actions: [...issues, ...pulls] })
+<i class="k">const</i> caller = { tenant: <i class="t">'org-1'</i>, userId: <i class="t">'u-7'</i>, agent: <i class="t">'release-bot'</i> }
+<i class="k">const</i> { tools, handle } = <i class="f">toAnthropic</i>(<i class="f">createTools</i>(biscuit, { caller }))
+<i class="k">const</i> message = <i class="k">await</i> client.messages.<i class="f">create</i>({ model, max_tokens: <i class="n">4096</i>, tools, messages })
 
-// Then, as above: createBiscuit({ connectors: [github, slack], … })</code></pre>
-          </div>
-        </div>
-        <h3>Give the tools to an agent SDK</h3>
-        <pre><code class="language-typescript">import Anthropic from '@anthropic-ai/sdk'
-import { createTools, toAnthropic } from '@biscuit-ts/tools'
-
-const caller = { tenant: 'org-1', userId: 'u-7', agent: 'release-bot' }
-const { tools, handle } = toAnthropic(createTools(biscuit, { caller }))
-const message = await client.messages.create({ model, max_tokens: 4096, tools, messages })
-
-const results: Anthropic.ToolResultBlockParam[] = []
-for (const block of message.content) {
-  if (block.type === 'tool_use') results.push(await handle(block))
+<i class="k">const</i> results: Anthropic.ToolResultBlockParam[] = []
+<i class="k">for</i> (<i class="k">const</i> block <i class="k">of</i> message.content) {
+  <i class="k">if</i> (block.type === <i class="t">'tool_use'</i>) results.<i class="f">push</i>(<i class="k">await</i> <i class="f">handle</i>(block))
 }
-messages.push({ role: 'assistant', content: message.content }, { role: 'user', content: results })</code></pre>
-        <p>
-          <code>toOpenAI</code> and <code>toAiSdk</code> do the same for the OpenAI SDK and the
-          Vercel AI SDK. The caller comes from your app. No tool input can change the tenant or the
-          user.
-        </p>
-        <h3>Approve a public write</h3>
-        <p>
-          The policy above answers <code>ask</code> for a public write. The write does not run. It
-          waits until a person of your app approves it.
-        </p>
-        <pre><code class="language-typescript">const result = await biscuit.run(
-  'slack.chat.postMessage',
-  { channel: 'C1', text: 'Shipped.' },
-  { tenant: 'org-1', userId: 'u-7', agent: 'release-bot' },
-)
-if (result.status === 'pending') showApprovalCard(result.approval)
-
-// Later, when an admin of your app approves:
-const pending = await biscuit.approvals.list(admin, { state: 'pending' })
-const done = await biscuit.approvals.approve(pending[0].id, admin)</code></pre>
-        <p>
-          Biscuit does not check who can approve. Your app must do that before it calls
-          <code>approve</code>. No tool approves an approval.
-        </p>
-      </section>
-
-      <section id="packages">
-        <p class="eyebrow">Packages</p>
-        <h2>
-          Packages<a class="section-link" href="#packages" aria-label="Link to “Packages”">#</a>
-        </h2>
-        <p>
-          The npm scope is <code>@biscuit-ts</code>. Version 0.1.0 is on npm.
-          <code>@biscuit-ts/cli</code>
-          comes with the next release. The status column shows the state of the repo.
-        </p>
-        <div class="table-wrap" tabindex="0" role="region" aria-label="The packages">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Package</th>
-                <th scope="col">Job</th>
-                <th scope="col">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><code>@biscuit-ts/core</code></td>
-                <td>
-                  The connector SDK and the runtime: <code>defineConnector</code>,
-                  <code>defineAction</code>, <code>createBiscuit</code>, policy hooks, approvals and
-                  the link pass
-                </td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-              <tr>
-                <td><code>@biscuit-ts/codegen</code></td>
-                <td>
-                  Reads OpenAPI, Swagger 2.0 or GraphQL SDL and writes the base of a connector
-                </td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-              <tr>
-                <td><code>@biscuit-ts/store</code></td>
-                <td>
-                  The Postgres store: the mirror, links, search, sealed credentials and migrations
-                </td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-              <tr>
-                <td><code>@biscuit-ts/worker</code></td>
-                <td>
-                  The worker process: backfill, polling, sync status and the lifecycle machine
-                </td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-              <tr>
-                <td><code>@biscuit-ts/tools</code></td>
-                <td>
-                  Tools for the Anthropic SDK, the OpenAI SDK and the Vercel AI SDK, from actions
-                  and the mirror
-                </td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-              <tr>
-                <td><code>@biscuit-ts/mcp</code></td>
-                <td>The same tools as an MCP server: Streamable HTTP and stdio</td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-              <tr>
-                <td><code>@biscuit-ts/server</code></td>
-                <td>The web process: OAuth, webhooks, the action and query API</td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-              <tr>
-                <td>
-                  <code>@biscuit-ts/github</code>, <code>slack</code>, <code>linear</code>,
-                  <code>notion</code>
-                </td>
-                <td>The four service connectors</td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-              <tr>
-                <td>
-                  <code>@biscuit-ts/benchdog</code>, <code>kiln</code>, <code>lumberyard</code>
-                </td>
-                <td>The three connectors for Workbench apps</td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-              <tr>
-                <td><code>@biscuit-ts/test-support</code></td>
-                <td>A fake server, fixtures and the conformance suite for a connector</td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-              <tr>
-                <td><code>@biscuit-ts/ember</code></td>
-                <td>
-                  A v2 addon: reactive resources, the connect flow, the sync status panel and the
-                  approval card
-                </td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-              <tr>
-                <td>
-                  <code>@biscuit-ts/dovetail</code>, <code>millwork</code>, <code>marquetry</code>
-                </td>
-                <td>
-                  Live change notices through Dovetail, WarpDrive records through Millwork, and
-                  Marquetry catalog entries
-                </td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-              <tr>
-                <td><code>@biscuit-ts/cli</code></td>
-                <td>
-                  The <code>biscuit</code> CLI: <code>npx @biscuit-ts/cli add</code> copies the
-                  source of a connector or an Ember component into your app, and updates it
-                </td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-              <tr>
-                <td><code>biscuit-ts-rails</code>, <code>biscuit-django</code></td>
-                <td>
-                  Thin clients that call the Biscuit server. They are in <code>ruby/</code> and
-                  <code>python/</code>. The names are not final.
-                </td>
-                <td><span class="status">In the repo</span></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section id="install">
-        <p class="eyebrow">Install</p>
-        <h2>
-          Install Biscuit<a
-            class="section-link"
-            href="#install"
-            aria-label="Link to “Install Biscuit”"
-            >#</a
-          >
-        </h2>
-        <p>
-          Biscuit needs Node 22.12 or later and Postgres. The packages are ESM only. For tests and
-          development, the store also runs on PGlite with no server.
-        </p>
-        <div class="notice">
-          <p><strong>Biscuit is a 0.x preview.</strong> The API can change in each release.</p>
-        </div>
-        <p>Install the packages that your app uses. For example:</p>
-        <pre><code class="language-bash">npm install @biscuit-ts/core @biscuit-ts/store @biscuit-ts/tools @biscuit-ts/github</code></pre>
-        <p>For a Rails app, add the gem:</p>
-        <pre><code class="language-bash">bundle add biscuit-ts-rails</code></pre>
-        <h3>Or copy the source in</h3>
-        <p>
-          To change a connector or an Ember component, copy its source into your app with the
-          <code>biscuit</code> CLI of <code>@biscuit-ts/cli</code>. The CLI is the
-          <code>add</code> command of shadcn/ui, with its options. It copies the part and each file
-          that the part imports into <code>app/biscuit/</code>. Then it installs the npm packages
-          that the copy imports, for example <code>@biscuit-ts/core</code>. To update a copy, run
-          <code>add</code> again. It shows the changes, and updates the files that you did not
-          change. It does not overwrite your changes without a question.
-        </p>
-        <div class="pair">
-          <pre><code class="language-bash"># Copy it in
-npx @biscuit-ts/cli add notion
-# Later: see what changed
-npx @biscuit-ts/cli add notion --diff
-# Use the new version
-npx @biscuit-ts/cli add notion --overwrite</code></pre>
-          <pre><code class="language-json">// biscuit.json: the folder and the hashes
-{
-  "path": "app/biscuit",
-  "files": { "notion/index.ts": "6c043325…" }
-}</code></pre>
-        </div>
-        <p>
-          <code>@biscuit-ts/cli</code> comes to npm with the next release. Until then, run the CLI
-          from the repo: <code>node packages/cli/bin/biscuit.mjs add notion --cwd ../my-app</code>.
-          The guide page <a href="guide/#/copy">Copy the source</a> lists the parts and the options.
-        </p>
-        <p>
-          Read the <a href="guide/">guide</a> for the setup of the two processes. The source and the
-          plan are on <a href="https://github.com/ember-workbench/biscuit">GitHub</a>.
-        </p>
-      </section>
-
-      <section id="screens">
-        <p class="eyebrow">Screens</p>
-        <h2>
-          What a person sees<a
-            class="section-link"
-            href="#screens"
-            aria-label="Link to “What a person sees”"
-            >#</a
-          >
-        </h2>
-        <p>
-          These are the real Ember components of the <a href="guide/">guide</a>, in the product of
-          Brindlemoor, a fictional freight company. The services are fake and a script plays the
-          agent.
-        </p>
-        <div class="screens">
-          <figure>
-            <img
-              src="images/screen-connect.webp"
-              alt="The BiscuitConnect component. GitHub and Slack each have one connection, buttons that start OAuth as a person or as a bot, and a form for a token."
-              width="1280"
-              height="856"
-              loading="lazy"
-              decoding="async"
-            />
-            <figcaption>
-              <code>&lt;BiscuitConnect&gt;</code>: the buttons start the OAuth flow above. The token
-              forms connect with a pasted token.
-            </figcaption>
-          </figure>
-          <figure>
-            <img
-              src="images/screen-links.webp"
-              alt="Two cards from the mirror. GitHub pull request 42 is linked to a Slack message that has the URL of the pull request. The relation is mentions."
-              width="1280"
-              height="800"
-              loading="lazy"
-              decoding="async"
-            />
-            <figcaption>
-              The link pass joins a pull request and a Slack message. Marquetry shows the cards that
-              the agent asked for.
-            </figcaption>
-          </figure>
-          <figure>
-            <img
-              src="images/screen-approval.webp"
-              alt="The BiscuitApproval card for slack.chat.postMessage, with the risk Public, the account, the input, and the buttons Approve and run, and Reject."
-              width="1280"
-              height="800"
-              loading="lazy"
-              decoding="async"
-            />
-            <figcaption>
-              The policy answered <code>ask</code>, so the public write waits. Nothing runs before a
-              person approves it.
-            </figcaption>
-          </figure>
-          <figure>
-            <img
-              src="images/screen-approved.webp"
-              alt="The Slack channel in the mirror after the approval. It holds the first message and the new message of the agent."
-              width="1280"
-              height="1088"
-              loading="lazy"
-              decoding="async"
-            />
-            <figcaption>
-              After the approval, the action runs against the fake Slack. The mirror holds the new
-              message.
-            </figcaption>
-          </figure>
-        </div>
-      </section>
-
-      <!-- WI-30: this section points to the demo page of the guide. The demo is a simulation
-           in the page. Keep the demo out of the hero (BRAND.md, section 5). -->
-      <section id="demo" data-work-item="WI-30">
-        <p class="eyebrow">Demo</p>
-        <h2>
-          Try the demo<a class="section-link" href="#demo" aria-label="Link to “Try the demo”">#</a>
-        </h2>
-        <div id="demo-root">
+messages.<i class="f">push</i>({ role: <i class="t">'assistant'</i>, content: message.content }, { role: <i class="t">'user'</i>, content: results })</code></pre>
+          </div>
           <p>
-            The demo is a simulation in the page: the services are fake and a script plays the
-            agent. The Biscuit runtime, the tools and the components are real.
+            <code>toOpenAI</code> and <code>toAiSdk</code> do the same for the OpenAI SDK and the
+            Vercel AI SDK. The caller comes from your app. No tool input can change the tenant or
+            the user.
           </p>
-          <p><a href="guide/#/demo" role="button">Open the demo</a></p>
-        </div>
-      </section>
-    </main>
+          <h3>Approve a public write</h3>
+          <p>
+            The policy above answers <code>ask</code> for a public write. The write does not run. It
+            waits until a person of your app approves it.
+          </p>
+          <div class="win">
+            <pre
+              class="cb"
+              tabindex="0"
+            ><code><i class="k">const</i> result = <i class="k">await</i> biscuit.<i class="f">run</i>(
+  <i class="t">'slack.chat.postMessage'</i>,
+  { channel: <i class="t">'C1'</i>, text: <i class="t">'Shipped.'</i> },
+  { tenant: <i class="t">'org-1'</i>, userId: <i class="t">'u-7'</i>, agent: <i class="t">'release-bot'</i> },
+)
+<i class="k">if</i> (result.status === <i class="t">'pending'</i>) <i class="f">showApprovalCard</i>(result.approval)
+
+<i class="c">// Later, when an admin of your app approves:</i>
+<i class="k">const</i> pending = <i class="k">await</i> biscuit.approvals.<i class="f">list</i>(admin, { state: <i class="t">'pending'</i> })
+<i class="k">const</i> done = <i class="k">await</i> biscuit.approvals.<i class="f">approve</i>(pending[<i class="n">0</i>].id, admin)</code></pre>
+          </div>
+          <p>
+            Biscuit does not check who can approve. Your app must do that before it calls
+            <code>approve</code>. No tool approves an approval.
+          </p>
+        </section>
+
+        <section class="px scn" id="packages">
+          <h2>
+            Packages<a class="section-link" href="#packages" aria-label="Link to “Packages”">#</a>
+          </h2>
+          <p class="sub">
+            The npm scope is <code>@biscuit-ts</code>. Version 0.1.0 is on npm.
+            <code>@biscuit-ts/cli</code>
+            comes with the next release. The status column shows the state of the repo.
+          </p>
+          <div class="tbl" tabindex="0" role="region" aria-label="The packages">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Package</th>
+                  <th scope="col">Job</th>
+                  <th scope="col">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>@biscuit-ts/core</code></td>
+                  <td>
+                    The connector SDK and the runtime: <code>defineConnector</code>,
+                    <code>defineAction</code>, <code>createBiscuit</code>, policy hooks, approvals
+                    and the link pass
+                  </td>
+                  <td>In the repo</td>
+                </tr>
+                <tr>
+                  <td><code>@biscuit-ts/codegen</code></td>
+                  <td>
+                    Reads OpenAPI, Swagger 2.0 or GraphQL SDL and writes the base of a connector
+                  </td>
+                  <td>In the repo</td>
+                </tr>
+                <tr>
+                  <td><code>@biscuit-ts/store</code></td>
+                  <td>
+                    The Postgres store: the mirror, links, search, sealed credentials and migrations
+                  </td>
+                  <td>In the repo</td>
+                </tr>
+                <tr>
+                  <td><code>@biscuit-ts/worker</code></td>
+                  <td>
+                    The worker process: backfill, polling, sync status and the lifecycle machine
+                  </td>
+                  <td>In the repo</td>
+                </tr>
+                <tr>
+                  <td><code>@biscuit-ts/tools</code></td>
+                  <td>
+                    Tools for the Anthropic SDK, the OpenAI SDK and the Vercel AI SDK, from actions
+                    and the mirror
+                  </td>
+                  <td>In the repo</td>
+                </tr>
+                <tr>
+                  <td><code>@biscuit-ts/mcp</code></td>
+                  <td>The same tools as an MCP server: Streamable HTTP and stdio</td>
+                  <td>In the repo</td>
+                </tr>
+                <tr>
+                  <td><code>@biscuit-ts/server</code></td>
+                  <td>The web process: OAuth, webhooks, the action and query API</td>
+                  <td>In the repo</td>
+                </tr>
+                <tr>
+                  <td>
+                    <code>@biscuit-ts/github</code>, <code>slack</code>, <code>linear</code>,
+                    <code>notion</code>
+                  </td>
+                  <td>The four service connectors</td>
+                  <td>In the repo</td>
+                </tr>
+                <tr>
+                  <td>
+                    <code>@biscuit-ts/benchdog</code>, <code>kiln</code>, <code>lumberyard</code>
+                  </td>
+                  <td>The three connectors for Workbench apps</td>
+                  <td>In the repo</td>
+                </tr>
+                <tr>
+                  <td><code>@biscuit-ts/test-support</code></td>
+                  <td>A fake server, fixtures and the conformance suite for a connector</td>
+                  <td>In the repo</td>
+                </tr>
+                <tr>
+                  <td><code>@biscuit-ts/ember</code></td>
+                  <td>
+                    A v2 addon: reactive resources, the connect flow, the sync status panel and the
+                    approval card
+                  </td>
+                  <td>In the repo</td>
+                </tr>
+                <tr>
+                  <td>
+                    <code>@biscuit-ts/dovetail</code>, <code>millwork</code>, <code>marquetry</code>
+                  </td>
+                  <td>
+                    Live change notices through Dovetail, WarpDrive records through Millwork, and
+                    Marquetry catalog entries
+                  </td>
+                  <td>In the repo</td>
+                </tr>
+                <tr>
+                  <td><code>@biscuit-ts/cli</code></td>
+                  <td>
+                    The <code>biscuit</code> CLI: <code>npx @biscuit-ts/cli add</code> copies the
+                    source of a connector or an Ember component into your app, and updates it
+                  </td>
+                  <td>In the repo</td>
+                </tr>
+                <tr>
+                  <td><code>biscuit-ts-rails</code>, <code>biscuit-django</code></td>
+                  <td>
+                    Thin clients that call the Biscuit server. They are in <code>ruby/</code> and
+                    <code>python/</code>. The names are not final.
+                  </td>
+                  <td>In the repo</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="px scn" id="install">
+          <h2>
+            Install Biscuit<a
+              class="section-link"
+              href="#install"
+              aria-label="Link to “Install Biscuit”"
+              >#</a
+            >
+          </h2>
+          <p class="sub">
+            Biscuit needs Node 22.12 or later and Postgres. The packages are ESM only. For tests and
+            development, the store also runs on PGlite with no server.
+          </p>
+          <p><strong>Biscuit is a 0.x preview.</strong> The API can change in each release.</p>
+          <p>Install the packages that your app uses. For example:</p>
+          <div class="win">
+            <div class="bar">
+              Terminal<button type="button" class="b2" data-copy="install-command">Copy</button>
+            </div>
+            <pre
+              class="cb"
+              id="install-command"
+              tabindex="0"
+            ><code><i class="f">npm</i> <i class="f">install</i> @biscuit-ts/core @biscuit-ts/store @biscuit-ts/tools @biscuit-ts/github</code></pre>
+          </div>
+          <p>For a Rails app, add the gem:</p>
+          <div class="win">
+            <pre
+              class="cb"
+              tabindex="0"
+            ><code>bundle <i class="f">add</i> biscuit-ts-rails</code></pre>
+          </div>
+          <h3>Or copy the source in</h3>
+          <p>
+            To change a connector or an Ember component, copy its source into your app with the
+            <code>biscuit</code> CLI of <code>@biscuit-ts/cli</code>. The CLI is the
+            <code>add</code> command of shadcn/ui, with its options. It copies the part and each
+            file that the part imports into <code>app/biscuit/</code>. Then it installs the npm
+            packages that the copy imports, for example <code>@biscuit-ts/core</code>. To update a
+            copy, run <code>add</code> again. It shows the changes, and updates the files that you
+            did not change. It does not overwrite your changes without a question.
+          </p>
+          <div class="pair">
+            <div class="win">
+              <pre class="cb" tabindex="0"><code><i class="c"># Copy it in</i>
+npx @biscuit-ts/cli <i class="f">add</i> notion
+<i class="c"># Later: see what changed</i>
+npx @biscuit-ts/cli <i class="f">add</i> notion --diff
+<i class="c"># Use the new version</i>
+npx @biscuit-ts/cli <i class="f">add</i> notion --overwrite</code></pre>
+            </div>
+            <div class="win">
+              <pre
+                class="cb"
+                tabindex="0"
+              ><code><i class="c">// biscuit.json: the folder and the hashes</i>
+{
+  <i class="f">"path"</i>: <i class="t">"app/biscuit"</i>,
+  <i class="f">"files"</i>: { <i class="f">"notion/index.ts"</i>: <i class="t">"6c043325…"</i> }
+}</code></pre>
+            </div>
+          </div>
+          <p>
+            <code>@biscuit-ts/cli</code> comes to npm with the next release. Until then, run the CLI
+            from the repo:
+            <code>node packages/cli/bin/biscuit.mjs add notion --cwd ../my-app</code>. The guide
+            page <a href="guide/#/copy">Copy the source</a> lists the parts and the options.
+          </p>
+          <p>
+            Read the <a href="guide/">guide</a> for the setup of the two processes. The source and
+            the plan are on <a href="https://github.com/ember-workbench/biscuit">GitHub</a>.
+          </p>
+        </section>
+
+        <section class="px scn" id="screens">
+          <h2>
+            What a person sees<a
+              class="section-link"
+              href="#screens"
+              aria-label="Link to “What a person sees”"
+              >#</a
+            >
+          </h2>
+          <p class="sub">
+            These are the real Ember components of the <a href="guide/">guide</a>, in the product of
+            Brindlemoor, a fictional freight company. The services are fake and a script plays the
+            agent.
+          </p>
+          <div class="pics">
+            <figure class="pic">
+              <div>
+                <img
+                  src="images/screen-connect.webp"
+                  alt="The BiscuitConnect component. GitHub and Slack each have one connection, buttons that start OAuth as a person or as a bot, and a form for a token."
+                  width="1280"
+                  height="856"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
+              <figcaption>
+                <code>&lt;BiscuitConnect&gt;</code>: the buttons start the OAuth flow above. The
+                token forms connect with a pasted token.
+              </figcaption>
+            </figure>
+            <figure class="pic">
+              <div>
+                <img
+                  src="images/screen-links.webp"
+                  alt="Two cards from the mirror. GitHub pull request 42 is linked to a Slack message that has the URL of the pull request. The relation is mentions."
+                  width="1280"
+                  height="800"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
+              <figcaption>
+                The link pass joins a pull request and a Slack message. Marquetry shows the cards
+                that the agent asked for.
+              </figcaption>
+            </figure>
+            <figure class="pic">
+              <div>
+                <img
+                  src="images/screen-approval.webp"
+                  alt="The BiscuitApproval card for slack.chat.postMessage, with the risk Public, the account, the input, and the buttons Approve and run, and Reject."
+                  width="1280"
+                  height="800"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
+              <figcaption>
+                The policy answered <code>ask</code>, so the public write waits. Nothing runs before
+                a person approves it.
+              </figcaption>
+            </figure>
+            <figure class="pic">
+              <div>
+                <img
+                  src="images/screen-approved.webp"
+                  alt="The Slack channel in the mirror after the approval. It holds the first message and the new message of the agent."
+                  width="1280"
+                  height="1088"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
+              <figcaption>
+                After the approval, the action runs against the fake Slack. The mirror holds the new
+                message.
+              </figcaption>
+            </figure>
+          </div>
+        </section>
+
+        <!-- WI-30: this section points to the demo page of the guide. The demo is a simulation
+           in the page. Keep the demo out of the hero (BRAND.md, section 5). -->
+        <section class="px scn" id="demo" data-work-item="WI-30">
+          <h2>
+            Try the demo<a class="section-link" href="#demo" aria-label="Link to “Try the demo”"
+              >#</a
+            >
+          </h2>
+          <div id="demo-root">
+            <p>
+              The demo is a simulation in the page: the services are fake and a script plays the
+              agent. The Biscuit runtime, the tools and the components are real.
+            </p>
+            <p><a class="b1" href="guide/#/demo">Open the demo</a></p>
+          </div>
+        </section>
+        <section class="px scn" id="works-with">
+          <h2>Works well with</h2>
+          <div class="win">
+            <ul class="pn p4 rel">
+              <li>
+                <a href="https://ember-workbench.dev/foreman/"
+                  ><img
+                    src="https://ember-workbench.dev/images/logos/foreman.svg"
+                    alt=""
+                    width="40"
+                    height="40"
+                  />
+                  <div>
+                    <h3>Foreman</h3>
+                    <p>An agent harness for your app</p>
+                  </div></a
+                >
+              </li>
+              <li>
+                <a href="https://ember-workbench.dev/marquetry/"
+                  ><img
+                    src="https://ember-workbench.dev/images/logos/ember-marquetry.svg"
+                    alt=""
+                    width="40"
+                    height="40"
+                  />
+                  <div>
+                    <h3>Marquetry</h3>
+                    <p>Generative UI from your components</p>
+                  </div></a
+                >
+              </li>
+              <li>
+                <a href="https://ember-workbench.dev/millwork/"
+                  ><img
+                    src="https://ember-workbench.dev/images/logos/millwork.svg"
+                    alt=""
+                    width="40"
+                    height="40"
+                  />
+                  <div>
+                    <h3>Millwork</h3>
+                    <p>Money, dates and decimals as objects</p>
+                  </div></a
+                >
+              </li>
+              <li>
+                <a href="https://ember-workbench.dev/benchdog/"
+                  ><img
+                    src="https://ember-workbench.dev/images/logos/benchdog.svg"
+                    alt=""
+                    width="40"
+                    height="40"
+                  />
+                  <div>
+                    <h3>Benchdog</h3>
+                    <p>Flags, experiments, APM and access</p>
+                  </div></a
+                >
+              </li>
+            </ul>
+          </div>
+        </section>
+      </main>
+    </div>
+    <script>
+      for (const button of document.querySelectorAll('[data-copy]')) {
+        button.addEventListener('click', async () => {
+          const text = document.getElementById(button.dataset.copy).textContent
+          try {
+            await navigator.clipboard.writeText(text)
+            button.textContent = 'Copied'
+          } catch {
+            button.textContent = 'Not copied'
+          }
+          setTimeout(() => (button.textContent = 'Copy'), 2000)
+        })
+      }
+    </script>
 
     <!-- workbench-footer: written by scripts/workbench-footer/footer.mjs; do not edit -->
     <!-- prettier-ignore -->
     <footer class="wb-footer">
 <div class="wb-inner">
 <div class="wb-row">
-<p class="wb-brand"><a class="wb-name" href="./"><img src="logo.svg" alt="" width="24" height="24">Biscuit</a> <span>MIT © <a class="wb-holder" href="https://joegaudet.com/"><img src="https://ember-workbench.dev/images/joe.webp" alt="" width="22" height="22">Joe Gaudet</a></span></p>
+<a class="wb-name" href="./"><img src="logo.svg" alt="" width="30" height="30">Biscuit</a>
 <ul class="wb-links">
 <li><a href="guide/">Guide</a></li>
 <li><a href="https://github.com/ember-workbench/biscuit">GitHub</a></li>
 <li><a href="llms.txt">llms.txt</a></li>
 <li><a href="https://github.com/ember-workbench/biscuit/blob/main/CONTRIBUTING.md">Contributing</a></li>
 </ul>
+<a class="wb-search" data-workbench-search="footer" href="https://ember-workbench.dev/?q=" aria-label="Search all the tools"><svg viewBox="0 0 22 22" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="9.5" cy="9.5" r="6.5"/><path d="M14.5 14.5 20 20"/></svg><span class="wb-search-label">Search</span><span class="wb-search-key" aria-hidden="true"></span></a>
 </div>
-<div class="wb-family">
-<a href="https://ember-workbench.dev/"><img src="https://ember-workbench.dev/images/logo.svg" alt="" width="16" height="16"> More from Ember Workbench</a>
 <div class="wb-kinds">
 <div class="wb-kind"><span>Libraries</span>
 <ul class="wb-tools" data-kind="library">
@@ -942,11 +1145,12 @@ npx @biscuit-ts/cli add notion --overwrite</code></pre>
 <li><a href="https://ember-workbench.dev/formwright/"><img src="https://ember-workbench.dev/images/logos/ember-formwright.svg" alt="" width="16" height="16">Formwright</a></li>
 <li><a href="https://ember-workbench.dev/lattice/"><img src="https://ember-workbench.dev/images/logos/ember-lattice.svg" alt="" width="16" height="16">Lattice</a></li>
 <li><a href="https://ember-workbench.dev/switchyard/"><img src="https://ember-workbench.dev/images/logos/switchyard.svg" alt="" width="16" height="16">Switchyard</a></li>
-<li><a href="https://ember-workbench.dev/truss/"><img src="https://ember-workbench.dev/images/logos/truss.svg" alt="" width="16" height="16">Truss</a></li>
 <li><a href="https://ember-workbench.dev/dovetail/"><img src="https://ember-workbench.dev/images/logos/dovetail.svg" alt="" width="16" height="16">Dovetail</a></li>
+<li><a href="https://ember-workbench.dev/ledger/"><img src="https://ember-workbench.dev/images/logos/ledger.svg" alt="" width="16" height="16">Ledger</a></li>
 <li><a href="https://ember-workbench.dev/inlay/"><img src="https://ember-workbench.dev/images/logos/inlay.svg" alt="" width="16" height="16">Inlay</a></li>
 <li><a href="https://ember-workbench.dev/real-enums/"><img src="https://ember-workbench.dev/images/logos/real-enums.svg" alt="" width="16" height="16">Real Enums</a></li>
 <li><a href="https://ember-workbench.dev/millwork/"><img src="https://ember-workbench.dev/images/logos/millwork.svg" alt="" width="16" height="16">Millwork</a></li>
+<li><a href="https://ember-workbench.dev/truss/"><img src="https://ember-workbench.dev/images/logos/truss.svg" alt="" width="16" height="16">Truss</a></li>
 <li><a href="https://ember-workbench.dev/veneer/"><img src="https://ember-workbench.dev/images/logos/veneer.svg" alt="" width="16" height="16">Veneer</a></li>
 <li><a href="https://ember-workbench.dev/marquetry/"><img src="https://ember-workbench.dev/images/logos/ember-marquetry.svg" alt="" width="16" height="16">Marquetry</a></li>
 <li><a href="https://ember-workbench.dev/meridian/"><img src="https://ember-workbench.dev/images/logos/meridian.svg" alt="" width="16" height="16">Meridian</a></li>
@@ -954,6 +1158,7 @@ npx @biscuit-ts/cli add notion --overwrite</code></pre>
 <li><a href="https://ember-workbench.dev/scribe/"><img src="https://ember-workbench.dev/images/logos/scribe.svg" alt="" width="16" height="16">Scribe</a></li>
 <li><a href="https://ember-workbench.dev/harnessed/"><img src="https://ember-workbench.dev/images/logos/harnessed.svg" alt="" width="16" height="16">Harnessed</a></li>
 <li><a href="https://ember-workbench.dev/foreman/"><img src="https://ember-workbench.dev/images/logos/foreman.svg" alt="" width="16" height="16">Foreman</a></li>
+<li><a href="https://ember-workbench.dev/biscuit/" aria-current="page"><img src="https://ember-workbench.dev/images/logos/biscuit.svg" alt="" width="16" height="16">Biscuit</a></li>
 </ul>
 </div>
 <div class="wb-kind"><span>Apps</span>
@@ -967,17 +1172,21 @@ npx @biscuit-ts/cli add notion --overwrite</code></pre>
 <ul class="wb-tools" data-kind="tooling">
 <li><a href="https://ember-workbench.dev/jig/"><img src="https://ember-workbench.dev/images/logos/jig.svg" alt="" width="16" height="16">Jig</a></li>
 <li><a href="https://ember-workbench.dev/till/"><img src="https://ember-workbench.dev/images/logos/till.svg" alt="" width="16" height="16">Till</a></li>
+<li><a href="https://ember-workbench.dev/railyard/"><img src="https://ember-workbench.dev/images/logos/railyard.svg" alt="" width="16" height="16">Railyard</a></li>
 <li><a href="https://ember-workbench.dev/skillsaw/"><img src="https://ember-workbench.dev/images/logos/skillsaw.svg" alt="" width="16" height="16">Skillsaw</a></li>
 </ul>
 </div>
 </div>
+<div class="wb-end">
+<p class="wb-brand">MIT © <a class="wb-holder" href="https://joegaudet.com/"><img src="https://ember-workbench.dev/images/joe.webp" alt="" width="22" height="22">Joe Gaudet</a></p>
+<p class="wb-family"><a href="https://ember-workbench.dev/"><img src="https://ember-workbench.dev/images/logo.svg" alt="" width="16" height="16"> Part of Ember Workbench</a></p>
+<ul class="wb-links">
+<li><a href="https://ember-workbench.dev/status/">Status</a></li>
+<li><a href="https://ember-workbench.dev/knowledge-base/">Knowledge base</a></li>
+</ul>
 </div>
 </div>
 </footer>
     <!-- /workbench-footer -->
-
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-typescript.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
   </body>
 </html>

@@ -16,6 +16,11 @@ scripts/release-kit/
 # (`node scripts/workbench-footer/footer.mjs`). A format change makes the copy old.
 scripts/workbench-footer/
 docs/site/workbench-footer.css
+docs/site/workbench-landing.css
+docs-app/app/components/workbench-footer.gts
+docs-app/app/components/workbench-header.gts
+docs-app/app/styles/workbench-footer.css
+docs-app/app/styles/workbench-guide.css
 # The Rails and Django clients: Ruby and Python, with their own checks (ruby/check.sh, python/check.sh).
 ruby/
 python/

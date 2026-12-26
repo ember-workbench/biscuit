@@ -22,6 +22,8 @@ export default tseslint.config(
       'scripts/release-kit/**',
       // The shared Ember Workbench footer, written by scripts/workbench-footer/footer.mjs.
       'scripts/workbench-footer/**',
+      'docs-app/app/components/workbench-footer.gts',
+      'docs-app/app/components/workbench-header.gts',
       // The Rails and Django clients: no JavaScript of ours, and the installed gems and the venv.
       'ruby/**',
       'python/**',
