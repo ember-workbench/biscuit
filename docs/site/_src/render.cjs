@@ -1,4 +1,4 @@
-// Renders ../social-card.png (1200 x 630) from social-card.html, and ../apple-touch-icon.png
+// Renders ../social-card.png (1200 x 630) from ../index.html, and ../apple-touch-icon.png
 // (180 x 180) from ../favicon.svg. Run it when the headline or the gem changes:
 //
 //   node docs/site/_src/render.cjs
@@ -14,10 +14,10 @@ const site = join(__dirname, '..')
 async function main() {
   const browser = await chromium.launch()
 
-  const card = await browser.newPage({ viewport: { width: 1200, height: 630 } })
-  await card.goto(pathToFileURL(join(__dirname, 'social-card.html')).href)
-  await card.evaluate(() => document.fonts.ready)
-  await card.screenshot({ path: join(site, 'social-card.png') })
+  const card = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  await card.goto(pathToFileURL(join(site, 'index.html')).href, { waitUntil: 'networkidle' })
+  const { renderCard } = await import('../../../scripts/workbench-footer/card.mjs')
+  await renderCard(card, join(site, 'social-card.png'))
 
   // The icon has no round corners of its own: iOS cuts the corners.
   const gem = readFileSync(join(site, 'favicon.svg'), 'utf8')

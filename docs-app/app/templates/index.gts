@@ -87,8 +87,10 @@ const TheStatusA0XPreview = <template>
   <h2>The status: a 0.x preview</h2>
   <div class="notice">
     <p>
-      <strong>Biscuit is not on npm.</strong>
-      No package has a release. The API can change before 1.0.
+      <strong>Biscuit 0.1.0 is on npm.</strong>
+      The gem
+      <code>biscuit-ts-rails</code>
+      is on RubyGems. The Python package is not published yet. The API can change before 1.0.
     </p>
     <p>
       <strong>No connector ran against its live service.</strong>
@@ -96,16 +98,12 @@ const TheStatusA0XPreview = <template>
       nobody verified.
     </p>
   </div>
-  <p>To try Biscuit today, build it from the repository. You need Node 22.12 or later, and pnpm.</p>
-  <pre tabindex="0"><code class="language-bash">git clone https://github.com/ember-workbench/biscuit
-cd biscuit
-pnpm install
-pnpm build
-pnpm test</code></pre>
+  <p>Install the packages that you use. You need Node 22.12 or later.</p>
+  <pre tabindex="0"><code class="language-bash">pnpm add @biscuit-ts/core @biscuit-ts/store @biscuit-ts/server @biscuit-ts/worker
+pnpm add @biscuit-ts/github @biscuit-ts/slack @biscuit-ts/tools</code></pre>
   <p>
-    Then add the packages to your app from the workspace, or with
-    <code>pnpm link</code>. The samples of this guide import the built packages of the
-    repository.
+    Add one package for each service that you connect, for example
+    <code>@biscuit-ts/linear</code>.
   </p>
 </template>
 

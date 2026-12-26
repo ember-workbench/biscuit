@@ -12,7 +12,7 @@ import agent from '../../samples/quick-start/agent.ts?raw'
   </p>
   <div class="notice">
     <p>
-      Biscuit is not on npm. Build the packages from the repository first: see
+      Install the packages first: see
       <a href="#/">What Biscuit is</a>. No part of this page ran against GitHub or Slack.
     </p>
   </div>
