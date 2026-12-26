@@ -299,6 +299,16 @@ module('marquetry | tool components', function (hooks) {
     assert.deepEqual(await axeViolations(), [])
   })
 
+  test('a code that is a name of each object gives the general text', async function () {
+    api()
+    const tool = await show(
+      called('biscuit_get_record', refOf(issue), { status: 'error', code: 'constructor', message: 'No.' }),
+    )
+
+    await tool.code.should.equal('constructor')
+    await tool.codeText.should.equal('The call failed.')
+  })
+
   // ───────────────────────────── biscuit_links ─────────────────────────────
 
   test('biscuit_links: the linked records, loaded from the mirror, in groups', async function (assert) {

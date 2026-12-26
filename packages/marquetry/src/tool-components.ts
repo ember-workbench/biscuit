@@ -46,6 +46,9 @@ export function biscuitToolComponentFor(toolName: string): BiscuitToolComponent 
   return META_TOOLS.has(toolName) ? undefined : BiscuitActionTool
 }
 
+const isActionTool = (name: unknown): name is string =>
+  is.nonEmptyString(name) && !META_TOOLS.has(name)
+
 /**
  * `<Chat @toolComponents>` takes a fixed map and reads it with `Object.hasOwn`, so a function
  * cannot stand in for it. This builds the map from the tools that the agent has:
@@ -62,9 +65,7 @@ export function biscuitToolComponentsFor(
   const map: Record<string, BiscuitToolComponent> = { ...biscuitToolComponents }
   for (const tool of tools) {
     const name = is.string(tool) ? tool : tool.name
-    if (!is.nonEmptyString(name) || META_TOOLS.has(name)) continue
-    if (options.only && !options.only(name)) continue
-    map[name] = BiscuitActionTool
+    if (isActionTool(name) && (!options.only || options.only(name))) map[name] = BiscuitActionTool
   }
   return Object.freeze(map)
 }
