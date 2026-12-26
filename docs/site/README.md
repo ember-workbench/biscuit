@@ -9,7 +9,6 @@ There is no build step. It follows the Ember Workbench brand rules
 | `index.html`, `site.css`                        | The page: its live parts and its own styles.                                           |
 | `logo.svg`, `favicon.svg`                       | The gem: two boards and the wafer that joins them.                                     |
 | `social-card.png`, `apple-touch-icon.png`       | Rendered by `_src/render.cjs`. Do not edit them.                                       |
-| `_src/social-card.html`                         | The source of the share image.                                                         |
 | `images/screen-*.webp`                          | Screenshots of the guide in the Brindlemoor livery. Made by `_src/livery/capture.cjs`. |
 | `workbench-footer.css`, `workbench-landing.css` | Written by the footer kit. Do not edit them.                                           |
 | `prism-glimmer.js`                              | Code colours for `.gts` files. The guide loads it.                                     |
