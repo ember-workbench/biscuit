@@ -12,7 +12,14 @@
 // - That first request has no signature.
 
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { BiscuitError, type Change, type WebhookRequest, type WebhookSpec } from '@biscuit-ts/core'
+import {
+  BiscuitError,
+  type Change,
+  type MirrorRecord,
+  type RecordRef,
+  type WebhookRequest,
+  type WebhookSpec,
+} from '@biscuit-ts/core'
 import { isArray, isNonEmptyString, isPlainObject, isString } from '@sindresorhus/is'
 import { dashed } from './ids.js'
 import { NOTION } from './constants.js'
@@ -125,6 +132,10 @@ export function validSignature(
   return timingSafeEqual(Buffer.from(given, 'hex'), Buffer.from(expected, 'hex'))
 }
 
+function handlingOf(type: unknown): EventHandling | undefined {
+  return isString(type) && Object.hasOwn(WEBHOOK_EVENTS, type) ? WEBHOOK_EVENTS[type] : undefined
+}
+
 export const webhooks: WebhookSpec = {
   async verify(request, context) {
     const signature = header(request, SIGNATURE_HEADER)
@@ -153,10 +164,9 @@ export const webhooks: WebhookSpec = {
 
   async changes(request, context) {
     const event = payload(request)
-    if (!event || !isString(event['type'])) return []
-    const handling = WEBHOOK_EVENTS[event['type']]
-    const entity = event['entity']
+    const handling = event && handlingOf(event['type'])
     if (!handling || handling.op === 'ignore') return []
+    const entity = event['entity']
     if (!isPlainObject(entity) || !isNonEmptyString(entity['id'])) return []
     const target = ref(handling.type, entity['id'])
     const changes: Change[] = [{ op: handling.op, ref: target }]
@@ -170,6 +180,41 @@ export const webhooks: WebhookSpec = {
   },
 }
 
+/** The first person of an event. */
+function authorOf(event: Record<string, unknown>): { author?: RecordRef } {
+  const authors = isArray(event['authors']) ? event['authors'] : []
+  for (const candidate of authors) {
+    if (isPlainObject(candidate) && isNonEmptyString(candidate['id'])) {
+      return { author: ref('user', candidate['id']) }
+    }
+  }
+  return {}
+}
+
+/** The record of a discussion, from the event of one of its comments. */
+function threadRecord(
+  id: string,
+  event: Record<string, unknown>,
+  page: { id: string | undefined; scope: string | undefined },
+): MirrorRecord {
+  const { timestamp } = event
+  const hasTime = isNonEmptyString(timestamp)
+  return {
+    connector: NOTION,
+    type: 'discussion',
+    id,
+    data: { id, ...(page.id ? { page_id: page.id } : {}) },
+    ...(hasTime ? { updatedAt: timestamp } : {}),
+    ...(page.scope ? { scope: page.scope } : {}),
+    shared: {
+      type: 'thread',
+      ...(page.id ? { container: page.id } : {}),
+      ...authorOf(event),
+      ...(hasTime ? { startedAt: timestamp } : {}),
+    },
+  }
+}
+
 /**
  * A comment event names its discussion and its page. When the mirror has no record of the
  * discussion, this makes one from the event, so that the message has a thread to point at.
@@ -178,34 +223,14 @@ async function discussionOf(
   event: Record<string, unknown>,
   context: Parameters<WebhookSpec['changes']>[1],
 ): Promise<Change | undefined> {
-  const data = event['data']
+  const { data } = event
   if (!isPlainObject(data) || !isNonEmptyString(data['discussion_id'])) return undefined
   const discussion = ref('discussion', data['discussion_id'])
   if (await context.record(discussion)) return undefined
   const pageId = isNonEmptyString(data['page_id']) ? dashed(data['page_id']) : undefined
   const page = pageId ? await context.record(ref('page', pageId)) : undefined
-  const authors = isArray(event['authors']) ? event['authors'] : []
-  const author = authors.find(
-    candidate => isPlainObject(candidate) && isNonEmptyString(candidate['id']),
-  )
-  const timestamp = isNonEmptyString(event['timestamp']) ? event['timestamp'] : undefined
   return {
     op: 'upsert',
-    record: {
-      connector: NOTION,
-      type: 'discussion',
-      id: discussion.id,
-      data: { id: discussion.id, ...(pageId ? { page_id: pageId } : {}) },
-      ...(timestamp ? { updatedAt: timestamp } : {}),
-      ...(page?.scope ? { scope: page.scope } : {}),
-      shared: {
-        type: 'thread',
-        ...(pageId ? { container: pageId } : {}),
-        ...(isPlainObject(author) && isString(author['id'])
-          ? { author: ref('user', author['id']) }
-          : {}),
-        ...(timestamp ? { startedAt: timestamp } : {}),
-      },
-    },
+    record: threadRecord(discussion.id, event, { id: pageId, scope: page?.scope }),
   }
 }

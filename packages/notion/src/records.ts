@@ -183,39 +183,41 @@ export function pageTitle(page: Pick<NotionPage, 'properties'>): string {
   return ''
 }
 
+const nonEmpty = (inner: unknown): string | undefined =>
+  isNonEmptyString(inner) ? inner : undefined
+
+const optionName = (option: unknown): string | undefined =>
+  isPlainObject(option) ? nonEmpty(option['name']) : undefined
+
+function optionNames(inner: unknown): string | undefined {
+  if (!isArray(inner)) return undefined
+  const names = inner.map(optionName).filter(name => name !== undefined)
+  return names.length > 0 ? names.join(', ') : undefined
+}
+
+function dateText(inner: unknown): string | undefined {
+  if (!isPlainObject(inner) || !isNonEmptyString(inner['start'])) return undefined
+  return isNonEmptyString(inner['end']) ? `${inner['start']} → ${inner['end']}` : inner['start']
+}
+
+/** The text of the value, for each property type with a plain text form. */
+const TEXT_OF: ReadonlyMap<string, (inner: unknown) => string | undefined> = new Map([
+  ['rich_text', (inner: unknown) => plainText(inner) || undefined],
+  ['number', (inner: unknown) => (isNumber(inner) ? String(inner) : undefined)],
+  ['checkbox', (inner: unknown) => (isBoolean(inner) ? String(inner) : undefined)],
+  ['url', nonEmpty],
+  ['email', nonEmpty],
+  ['phone_number', nonEmpty],
+  ['select', optionName],
+  ['status', optionName],
+  ['multi_select', optionNames],
+  ['date', dateText],
+  ['unique_id', uniqueId],
+])
+
 /** A property value as text, for the types with a plain text form. `undefined` for the rest. */
 export function propertyText(value: NotionPropertyValue): string | undefined {
-  const inner = value[value.type]
-  switch (value.type) {
-    case 'rich_text':
-      return plainText(inner) || undefined
-    case 'number':
-      return isNumber(inner) ? String(inner) : undefined
-    case 'checkbox':
-      return isBoolean(inner) ? String(inner) : undefined
-    case 'url':
-    case 'email':
-    case 'phone_number':
-      return isNonEmptyString(inner) ? inner : undefined
-    case 'select':
-    case 'status':
-      return isPlainObject(inner) && isNonEmptyString(inner['name']) ? inner['name'] : undefined
-    case 'multi_select': {
-      if (!isArray(inner)) return undefined
-      const names = inner.flatMap(option =>
-        isPlainObject(option) && isNonEmptyString(option['name']) ? [option['name']] : [],
-      )
-      return names.length > 0 ? names.join(', ') : undefined
-    }
-    case 'date': {
-      if (!isPlainObject(inner) || !isNonEmptyString(inner['start'])) return undefined
-      return isNonEmptyString(inner['end']) ? `${inner['start']} → ${inner['end']}` : inner['start']
-    }
-    case 'unique_id':
-      return uniqueId(inner)
-    default:
-      return undefined
-  }
+  return TEXT_OF.get(value.type)?.(value[value.type])
 }
 
 function uniqueId(inner: unknown): string | undefined {
@@ -231,20 +233,16 @@ function uniqueId(inner: unknown): string | undefined {
 export function blockText(block: NotionBlock): string {
   const inner = block[block.type]
   if (!isPlainObject(inner)) return ''
-  const parts: string[] = []
   const rich = plainText(inner['rich_text'])
-  if (rich !== '') parts.push(rich, ...hrefs(inner['rich_text']))
-  if (isArray(inner['cells'])) {
-    const cells = inner['cells'].map(plainText).filter(cell => cell !== '')
-    if (cells.length > 0) parts.push(cells.join(' | '))
-  }
-  for (const key of ['title', 'expression', 'url']) {
-    const value = inner[key]
-    if (isNonEmptyString(value)) parts.push(value)
-  }
-  const caption = plainText(inner['caption'])
-  if (caption !== '') parts.push(caption)
-  return parts.join(' ')
+  const cells = isArray(inner['cells']) ? inner['cells'].map(plainText) : []
+  return [
+    ...(rich === '' ? [] : [rich, ...hrefs(inner['rich_text'])]),
+    cells.filter(isNonEmptyString).join(' | '),
+    ...['title', 'expression', 'url'].map(key => inner[key]),
+    plainText(inner['caption']),
+  ]
+    .filter(isNonEmptyString)
+    .join(' ')
 }
 
 // ───────────────────────────── Scope ─────────────────────────────
@@ -277,6 +275,61 @@ const STATUS_GROUPS: Readonly<Record<string, WorkItem['state']>> = {
   complete: 'done',
 }
 
+/** The status options of a property: the one with the same id, else the one with the same name. */
+function statusConfig(
+  { properties }: Pick<NotionDataSource, 'properties'>,
+  name: string,
+  id: string | undefined,
+): NotionStatusConfig | undefined {
+  const same = Object.values(properties ?? {}).find(
+    property => property.type === 'status' && property.id !== undefined && property.id === id,
+  )
+  return (same ?? properties?.[name])?.status
+}
+
+/** The shared state of a status option, from the group that holds it. */
+function stateOf(
+  config: NotionStatusConfig | undefined,
+  optionId: string,
+): WorkItem['state'] | undefined {
+  const group = config?.groups?.find(candidate => candidate.option_ids.includes(optionId))
+  const name = group?.name.trim().toLowerCase() ?? ''
+  return Object.hasOwn(STATUS_GROUPS, name) ? STATUS_GROUPS[name] : undefined
+}
+
+/** The state of the first status property whose group is known. */
+function workState(
+  page: NotionPage,
+  dataSource: Pick<NotionDataSource, 'properties'>,
+): Pick<WorkItem, 'state' | 'stateLabel'> | undefined {
+  for (const [name, value] of Object.entries(page.properties ?? {})) {
+    if (!isPlainObject(value) || value.type !== 'status') continue
+    const status = value['status']
+    if (!isPlainObject(status) || !isString(status['id'])) continue
+    const state = stateOf(statusConfig(dataSource, name, value.id), status['id'])
+    const stateLabel = status['name']
+    if (state) return { state, ...(isNonEmptyString(stateLabel) ? { stateLabel } : {}) }
+  }
+  return undefined
+}
+
+/** The unique id of a page, for example `ENG-42`. */
+function ticketKey(page: NotionPage): string | undefined {
+  for (const value of Object.values(page.properties)) {
+    if (!isPlainObject(value) || value.type !== 'unique_id') continue
+    const key = uniqueId(value['unique_id'])
+    if (key !== undefined) return key
+  }
+  return undefined
+}
+
+/** The person who made a page or a comment. */
+function authorOf({ created_by: user }: { readonly created_by?: NotionUserRef }): {
+  author?: RecordRef
+} {
+  return user?.id ? { author: ref('user', user.id) } : {}
+}
+
 /**
  * The work item of a page, or `undefined`.
  * A page is a work item only when all of this holds:
@@ -290,36 +343,18 @@ export function workItemOf(
   page: NotionPage,
   dataSource: Pick<NotionDataSource, 'properties'> | undefined,
 ): WorkItem | undefined {
-  if (!dataSource) return undefined
-  for (const [name, value] of Object.entries(page.properties ?? {})) {
-    if (!isPlainObject(value) || value.type !== 'status') continue
-    const status = value['status']
-    if (!isPlainObject(status) || !isString(status['id'])) continue
-    const optionId = status['id']
-    const config =
-      Object.values(dataSource.properties ?? {}).find(
-        property =>
-          property.type === 'status' && property.id !== undefined && property.id === value.id,
-      ) ?? dataSource.properties?.[name]
-    const group = config?.status?.groups?.find(candidate => candidate.option_ids.includes(optionId))
-    const state = group ? STATUS_GROUPS[group.name.trim().toLowerCase()] : undefined
-    if (!state) continue
-    let key: string | undefined
-    for (const other of Object.values(page.properties)) {
-      if (isPlainObject(other) && other.type === 'unique_id') key ??= uniqueId(other['unique_id'])
-    }
-    return {
-      type: 'work-item',
-      title: pageTitle(page),
-      state,
-      ...(isNonEmptyString(status['name']) ? { stateLabel: status['name'] } : {}),
-      kind: 'page',
-      ...(key ? { key } : {}),
-      ...(page.created_by?.id ? { author: ref('user', page.created_by.id) } : {}),
-      createdAt: page.created_time,
-    }
+  const status = dataSource && workState(page, dataSource)
+  if (!status) return undefined
+  const key = ticketKey(page)
+  return {
+    type: 'work-item',
+    title: pageTitle(page),
+    ...status,
+    kind: 'page',
+    ...(key ? { key } : {}),
+    ...authorOf(page),
+    createdAt: page.created_time,
   }
-  return undefined
 }
 
 export interface PageRecordOptions {
@@ -331,15 +366,20 @@ export interface PageRecordOptions {
   readonly maxTextLength?: number
 }
 
-export function pageRecord(page: NotionPage, options: PageRecordOptions = {}): MirrorRecord {
-  const title = pageTitle(page)
+/** One line for each property with a plain text form. The title is not one of them. */
+function propertyLines(page: NotionPage): string[] {
   const lines: string[] = []
   for (const [name, value] of Object.entries(page.properties ?? {})) {
     if (!isPlainObject(value) || value.type === 'title') continue
     const text = propertyText(value)
     if (text !== undefined) lines.push(`${name}: ${text}`)
   }
-  const text = [title, lines.join('\n'), options.content ?? '']
+  return lines
+}
+
+export function pageRecord(page: NotionPage, options: PageRecordOptions = {}): MirrorRecord {
+  const title = pageTitle(page)
+  const text = [title, propertyLines(page).join('\n'), options.content ?? '']
     .filter(part => part !== '')
     .join('\n\n')
   return {
@@ -356,6 +396,23 @@ export function pageRecord(page: NotionPage, options: PageRecordOptions = {}): M
   }
 }
 
+/** The value of the first status property of a page. */
+function statusValue(page: NotionPage): Json {
+  const status = Object.values(page.properties).find(
+    value => isPlainObject(value) && value.type === 'status' && isPlainObject(value['status']),
+  )
+  return (status?.['status'] ?? null) as Json
+}
+
+function taskData(page: NotionPage): Json {
+  const sourceId = page.parent.data_source_id
+  return {
+    page_id: dashed(page.id),
+    ...(isNonEmptyString(sourceId) ? { data_source_id: dashed(sourceId) } : {}),
+    status: statusValue(page),
+  }
+}
+
 /**
  * The task record of a page, or `undefined` when the page is no work item (see `workItemOf`).
  * A native type maps onto one shared type or onto none. Only some pages are work items. So a
@@ -369,25 +426,17 @@ export function taskRecord(
   const shared = workItemOf(page, options.dataSource)
   if (!shared || trashed(page)) return undefined
   const base = pageRecord(page, options)
-  const status = Object.values(page.properties).find(
-    value => isPlainObject(value) && value.type === 'status' && isPlainObject(value['status']),
-  )
+  const { url, updatedAt, scope } = base
   return {
     connector: NOTION,
     type: 'task',
     id: base.id,
-    data: {
-      page_id: base.id,
-      ...(isNonEmptyString(page.parent.data_source_id)
-        ? { data_source_id: dashed(page.parent.data_source_id) }
-        : {}),
-      status: (status?.['status'] ?? null) as Json,
-    },
-    ...(base.url ? { url: base.url } : {}),
+    data: taskData(page),
+    ...(url ? { url } : {}),
     title: base.title ?? '',
-    text: base.text && base.text.trim() !== '' ? base.text : (shared.stateLabel ?? shared.state),
-    ...(base.updatedAt ? { updatedAt: base.updatedAt } : {}),
-    ...(base.scope ? { scope: base.scope } : {}),
+    text: base.text?.trim() ? base.text : (shared.stateLabel ?? shared.state),
+    ...(updatedAt ? { updatedAt } : {}),
+    ...(scope ? { scope } : {}),
     shared,
   }
 }
@@ -456,11 +505,16 @@ export function commentRecord(comment: NotionComment, context: CommentContext = 
     shared: {
       type: 'message',
       body,
-      ...(comment.created_by?.id ? { author: ref('user', comment.created_by.id) } : {}),
+      ...authorOf(comment),
       thread: ref('discussion', comment.discussion_id),
       sentAt: comment.created_time,
     },
   }
+}
+
+/** The newest edit time of some comments. */
+function lastEdit(comments: readonly NotionComment[], start: string): string {
+  return comments.map(comment => comment.last_edited_time).reduce((a, b) => (a > b ? a : b), start)
 }
 
 /**
@@ -476,9 +530,6 @@ export function discussionRecord(
   const last = sorted.at(-1)
   if (!first || !last) return undefined
   const pageId = context.pageId ?? commentPageId(first)
-  const updatedAt = sorted
-    .map(comment => comment.last_edited_time)
-    .reduce((a, b) => (a > b ? a : b), first.last_edited_time)
   return {
     connector: NOTION,
     type: 'discussion',
@@ -490,12 +541,12 @@ export function discussionRecord(
       comment_ids: sorted.map(comment => dashed(comment.id)),
     },
     title: bounded(plainText(first.rich_text), 120),
-    updatedAt,
+    updatedAt: lastEdit(sorted, first.last_edited_time),
     ...(context.scope ? { scope: context.scope } : {}),
     shared: {
       type: 'thread',
       ...(pageId ? { container: pageId } : {}),
-      ...(first.created_by?.id ? { author: ref('user', first.created_by.id) } : {}),
+      ...authorOf(first),
       startedAt: first.created_time,
     },
   }

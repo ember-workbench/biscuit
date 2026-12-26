@@ -24,6 +24,7 @@ import { isBoolean, isNonEmptyString, isNumber, isPlainObject, isString } from '
 import { DEFAULTS } from './constants.js'
 import { notionHttp } from './http.js'
 import { dashed } from './ids.js'
+import { isoAt } from './time.js'
 import {
   blockText,
   commentPageId,
@@ -120,7 +121,46 @@ function noAccess(error: unknown): boolean {
 
 const id = (value: string): string => encodeURIComponent(value)
 
+/** The part of a request with the abort signal, when there is one. */
+const withSignal = (signal: AbortSignal | undefined): { signal?: AbortSignal } =>
+  signal ? { signal } : {}
+
+/** The cursor of the next page of a list. `undefined`: this page is the last one. */
+function nextOf<T>(list: List<T> | undefined): string | undefined {
+  const next = list?.next_cursor
+  return list?.has_more === true && isNonEmptyString(next) ? next : undefined
+}
+
+/** The results of a list. An answer with no list has none. */
+const resultsOf = <T>(list: List<T> | undefined): T[] => [...(list?.results ?? [])]
+
+/** The query of one page of a list. */
+const pageQuery = (cursor: string | undefined): { page_size: number; start_cursor?: string } => ({
+  page_size: 100,
+  ...(cursor ? { start_cursor: cursor } : {}),
+})
+
 // ───────────────────────────── Page content ─────────────────────────────
+
+async function childBlocks(
+  http: HttpClient,
+  blockId: string,
+  cursor: string | undefined,
+  signal: AbortSignal | undefined,
+): Promise<List<NotionBlock> | undefined> {
+  const response = await http.request<List<NotionBlock> | undefined>({
+    url: `/blocks/${id(blockId)}/children`,
+    query: pageQuery(cursor),
+    ...withSignal(signal),
+  })
+  return response.data
+}
+
+const isBlock = (block: NotionBlock): boolean => isPlainObject(block) && isString(block.type)
+
+/** `true` for a block with blocks in it. A child page or a child database is its own record. */
+const isOpen = (block: NotionBlock): boolean =>
+  block.has_children === true && !block.type.startsWith('child_')
 
 /**
  * The plain text of the blocks of a page. It reads `GET /blocks/{id}/children`, down to
@@ -138,29 +178,24 @@ export async function readContent(
   let requests = 0
   const full = (): boolean => length >= limits.maxTextLength || requests >= limits.maxBlockRequests
 
+  const add = (text: string): void => {
+    if (text === '') return
+    lines.push(text)
+    length += text.length + 1
+  }
+
   const read = async (blockId: string, depth: number): Promise<void> => {
     let cursor: string | undefined
     do {
       if (full()) return
       requests += 1
-      const response = await http.request<List<NotionBlock>>({
-        url: `/blocks/${id(blockId)}/children`,
-        query: { page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) },
-        ...(signal ? { signal } : {}),
-      })
-      for (const block of response.data?.results ?? []) {
-        if (!isPlainObject(block) || !isString(block.type)) continue
-        const text = blockText(block)
-        if (text !== '') {
-          lines.push(text)
-          length += text.length + 1
-        }
-        const nested = block.has_children === true && !block.type.startsWith('child_')
-        if (nested && depth + 1 < limits.maxBlockDepth) await read(block.id, depth + 1)
+      const list = await childBlocks(http, blockId, cursor, signal)
+      for (const block of resultsOf(list).filter(isBlock)) {
+        add(blockText(block))
+        if (isOpen(block) && depth + 1 < limits.maxBlockDepth) await read(block.id, depth + 1)
         if (full()) return
       }
-      const next = response.data?.next_cursor
-      cursor = response.data?.has_more === true && isNonEmptyString(next) ? next : undefined
+      cursor = nextOf(list)
     } while (cursor !== undefined)
   }
 
@@ -172,6 +207,9 @@ export async function readContent(
 
 const MAX_COMMENT_PAGES = 5
 
+const isComment = (comment: NotionComment): boolean =>
+  isPlainObject(comment) && isString(comment.discussion_id)
+
 async function listComments(
   context: SyncContext,
   http: HttpClient,
@@ -180,17 +218,14 @@ async function listComments(
   const comments: NotionComment[] = []
   let cursor: string | undefined
   for (let page = 0; page < MAX_COMMENT_PAGES; page++) {
-    const response = await http.request<List<NotionComment>>({
+    const { data } = await http.request<List<NotionComment> | undefined>({
       url: '/comments',
-      query: { block_id: blockId, page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) },
-      ...(context.signal ? { signal: context.signal } : {}),
+      query: { block_id: blockId, ...pageQuery(cursor) },
+      ...withSignal(context.signal),
     })
-    for (const comment of response.data?.results ?? []) {
-      if (isPlainObject(comment) && isString(comment.discussion_id)) comments.push(comment)
-    }
-    const next = response.data?.next_cursor
-    if (response.data?.has_more !== true || !isNonEmptyString(next)) break
-    cursor = next
+    comments.push(...resultsOf(data).filter(isComment))
+    cursor = nextOf(data)
+    if (cursor === undefined) break
   }
   return comments
 }
@@ -244,7 +279,7 @@ class Lookups {
     try {
       const response = await this.http.request<NotionDataSource>({
         url: `/data_sources/${id(key)}`,
-        ...(this.context.signal ? { signal: this.context.signal } : {}),
+        ...withSignal(this.context.signal),
       })
       return isPlainObject(response.data) ? response.data : undefined
     } catch (error) {
@@ -254,12 +289,21 @@ class Lookups {
   }
 }
 
+/** What a read of one pull needs. */
+interface Reader {
+  readonly context: SyncContext
+  readonly http: HttpClient
+  readonly limits: Limits
+}
+
+function readerOf(context: SyncContext): Reader {
+  return { context, http: notionHttp(context), limits: limitsOf(context.settings) }
+}
+
 /** The page record and, for a page that is a work item, its task record. */
 async function pageRecords(
-  context: SyncContext,
-  http: HttpClient,
+  { context, http, limits }: Reader,
   page: NotionPage,
-  limits: Limits,
   lookups: Lookups,
 ): Promise<{ page: MirrorRecord; task: MirrorRecord | undefined }> {
   const content = await readContent(http, page.id, limits, context.signal)
@@ -279,69 +323,131 @@ async function pageRecords(
 
 type SearchResult = (NotionPage | NotionDataSource) & { readonly last_edited_time?: string }
 
-async function searchPull(
-  context: SyncContext,
-  cursor: string | undefined,
-  object: 'page' | 'data_source',
-  options: SyncOptions,
-  each: (
-    result: SearchResult,
-    http: HttpClient,
-    limits: Limits,
+interface Search<T extends SearchResult> {
+  readonly object: 'page' | 'data_source'
+  readonly now: (() => Date) | undefined
+  /** The changes of one result. `noComments`: the integration cannot read comments. */
+  each(
+    result: T,
+    reader: Reader,
     state: SearchState,
-  ) => Promise<{
-    changes: readonly Change[]
-    noComments?: boolean
-  }>,
-): Promise<SyncPage> {
-  const limits = limitsOf(context.settings)
-  const http = notionHttp(context)
-  let state = parseState<SearchState>(cursor)
-  if (state.since === undefined && state.floor === undefined && limits.backfillDays > 0) {
-    const now = (options.now ?? (() => new Date()))()
-    const floor = new Date(now.getTime() - limits.backfillDays * 86_400_000).toISOString()
-    state = { ...state, floor }
-  }
-  const response = await http.request<List<SearchResult>>({
+  ): Promise<{ changes: readonly Change[]; noComments?: boolean }>
+}
+
+/** The state of a pass. A backfill gets its oldest time in the first pull. */
+function startState(
+  cursor: string | undefined,
+  { backfillDays }: Limits,
+  now: () => Date,
+): SearchState {
+  const state = parseState<SearchState>(cursor)
+  if (state.since !== undefined || state.floor !== undefined || backfillDays <= 0) return state
+  const floor = isoAt(now().getTime() - backfillDays * 86_400_000)
+  // Before the first date that JavaScript has, there is nothing to leave out.
+  return floor ? { ...state, floor } : state
+}
+
+/** `true` for a result that a pass does not need: it and each one after it are too old. */
+function isOld(edited: string, { since, floor }: SearchState): boolean {
+  const limit = since === undefined ? floor : since
+  return limit !== undefined && Date.parse(edited) < Date.parse(limit)
+}
+
+const newer = (top: string | undefined, edited: string): string =>
+  top === undefined || Date.parse(edited) > Date.parse(top) ? edited : top
+
+/** One page of a search, newest edit first. */
+async function searchPage<T>(
+  { context, http, limits }: Reader,
+  object: string,
+  cursor: string | undefined,
+): Promise<List<T> | undefined> {
+  const response = await http.request<List<T> | undefined>({
     method: 'POST',
     url: '/search',
     json: {
       filter: { property: 'object', value: object },
       sort: { timestamp: 'last_edited_time', direction: 'descending' },
       page_size: limits.pageSize,
-      ...(state.c ? { start_cursor: state.c } : {}),
+      ...(cursor ? { start_cursor: cursor } : {}),
     },
-    ...(context.signal ? { signal: context.signal } : {}),
+    ...withSignal(context.signal),
   })
+  return response.data
+}
+
+/** What a pass has after the results of one page. */
+interface Progress {
+  readonly changes: Change[]
+  readonly state: SearchState
+  /** `true`: a result was too old, so no later page has news. */
+  readonly reachedOld: boolean
+}
+
+/** Reads the results of one page, up to the first one that is too old. */
+async function readResults<T extends SearchResult>(
+  results: readonly T[],
+  start: SearchState,
+  reader: Reader,
+  search: Search<T>,
+): Promise<Progress> {
   const changes: Change[] = []
-  let top = state.top
-  let reachedOld = false
-  for (const result of response.data?.results ?? []) {
+  let state = start
+  for (const result of results) {
     // A partial object has an id only. The integration cannot read the rest.
     if (!isPlainObject(result) || !isString(result.last_edited_time)) continue
-    const edited = result.last_edited_time
-    if (
-      (state.since !== undefined && Date.parse(edited) < Date.parse(state.since)) ||
-      (state.since === undefined &&
-        state.floor !== undefined &&
-        Date.parse(edited) < Date.parse(state.floor))
-    ) {
-      reachedOld = true
-      break
-    }
-    if (top === undefined || Date.parse(edited) > Date.parse(top)) top = edited
-    const out = await each(result, http, limits, state)
+    if (isOld(result.last_edited_time, state)) return { changes, state, reachedOld: true }
+    state = { ...state, top: newer(state.top, result.last_edited_time) }
+    const out = await search.each(result, reader, state)
     changes.push(...out.changes)
     if (out.noComments) state = { ...state, nc: true }
   }
-  const next = response.data?.next_cursor
-  const more = response.data?.has_more === true && isNonEmptyString(next)
-  if (reachedOld || !more) {
-    const since = top ?? state.since
+  return { changes, state, reachedOld: false }
+}
+
+async function searchPull<T extends SearchResult>(
+  context: SyncContext,
+  cursor: string | undefined,
+  search: Search<T>,
+): Promise<SyncPage> {
+  const reader = readerOf(context)
+  const start = startState(cursor, reader.limits, search.now ?? (() => new Date()))
+  const list = await searchPage<T>(reader, search.object, start.c)
+  const { changes, state, reachedOld } = await readResults(resultsOf(list), start, reader, search)
+  const next = nextOf(list)
+  if (reachedOld || next === undefined) {
+    const since = state.top ?? state.since
     return { changes, done: true, nextPoll: JSON.stringify(since ? { since } : {}) }
   }
-  const following: SearchState = { ...state, c: next, ...(top ? { top } : {}) }
-  return { changes, done: false, cursor: JSON.stringify(following) }
+  return { changes, done: false, cursor: JSON.stringify({ ...state, c: next }) }
+}
+
+const upsert = (record: MirrorRecord): Change => ({ op: 'upsert', record })
+
+/** The comments of a page. `undefined`: the integration cannot read comments. */
+async function commentChanges(
+  { context, http }: Reader,
+  page: NotionPage,
+  { scope }: MirrorRecord,
+): Promise<Change[] | undefined> {
+  try {
+    const comments = await listComments(context, http, page.id)
+    return commentRecords(comments, { id: page.id, ...(scope ? { scope } : {}) }).map(upsert)
+  } catch (error) {
+    // No "read comments" capability: Notion answers 403. The pages still sync.
+    if (isBiscuitError(error, 'UPSTREAM') && error.status === 403) return undefined
+    throw error
+  }
+}
+
+/** The page and its task. A row that lost its status, or its group, is no task any more. */
+function pageChanges(
+  page: NotionPage,
+  records: { page: MirrorRecord; task: MirrorRecord | undefined },
+): Change[] {
+  if (records.task) return [upsert(records.page), upsert(records.task)]
+  if (!page.parent?.data_source_id) return [upsert(records.page)]
+  return [upsert(records.page), { op: 'delete', ref: ref('task', page.id) }]
 }
 
 function pagesResource(options: SyncOptions): SyncResource {
@@ -351,30 +457,17 @@ function pagesResource(options: SyncOptions): SyncResource {
     pollSeconds: 300,
     async pull(context, cursor) {
       const lookups = new Lookups(context, notionHttp(context))
-      return searchPull(context, cursor, 'page', options, async (result, http, limits, state) => {
-        const page = result as NotionPage
-        const records = await pageRecords(context, http, page, limits, lookups)
-        const record = records.page
-        const changes: Change[] = [{ op: 'upsert', record }]
-        if (records.task) changes.push({ op: 'upsert', record: records.task })
-        // A row that lost its status, or its group, is no task any more.
-        else if (page.parent?.data_source_id)
-          changes.push({ op: 'delete', ref: ref('task', page.id) })
-        if (!limits.comments || state.nc) return { changes }
-        try {
-          const comments = await listComments(context, http, page.id)
-          const scoped = { id: page.id, ...(record.scope ? { scope: record.scope } : {}) }
-          for (const comment of commentRecords(comments, scoped)) {
-            changes.push({ op: 'upsert', record: comment })
-          }
-          return { changes }
-        } catch (error) {
-          // No "read comments" capability: Notion answers 403. The pages still sync.
-          if (isBiscuitError(error, 'UPSTREAM') && error.status === 403) {
-            return { changes, noComments: true }
-          }
-          throw error
-        }
+      return searchPull<NotionPage>(context, cursor, {
+        object: 'page',
+        now: options.now,
+        async each(page, reader, state) {
+          const records = await pageRecords(reader, page, lookups)
+          const changes = pageChanges(page, records)
+          if (!reader.limits.comments || state.nc) return { changes }
+          const comments = await commentChanges(reader, page, records.page)
+          if (!comments) return { changes, noComments: true }
+          return { changes: [...changes, ...comments] }
+        },
       })
     },
     async fetch(context, target) {
@@ -392,7 +485,7 @@ async function get<T>(context: SyncContext, http: HttpClient, url: string): Prom
   try {
     const response = await http.request<T>({
       url,
-      ...(context.signal ? { signal: context.signal } : {}),
+      ...withSignal(context.signal),
     })
     return isPlainObject(response.data) ? response.data : undefined
   } catch (error) {
@@ -409,7 +502,7 @@ async function fetchPage(
 ): Promise<{ page: MirrorRecord; task: MirrorRecord | undefined } | undefined> {
   const page = await get<NotionPage>(context, http, `/pages/${id(pageId)}`)
   if (!page) return undefined
-  return pageRecords(context, http, page, limitsOf(context.settings), new Lookups(context, http))
+  return pageRecords(readerOf(context), page, new Lookups(context, http))
 }
 
 const MAX_PARENT_HOPS = 5
@@ -448,6 +541,18 @@ export async function scopeOfPage(
   return page ? scopeOf(page.parent) : undefined
 }
 
+/** The page of a comment: its parent, or the page that holds its block. */
+async function pageOfComment(
+  context: SyncContext,
+  http: HttpClient,
+  comment: NotionComment,
+): Promise<string | undefined> {
+  const pageId = commentPageId(comment)
+  const blockId = comment.parent?.block_id
+  if (pageId || !isNonEmptyString(blockId)) return pageId
+  return pageOfBlock(context, http, blockId)
+}
+
 /** Reads one comment and gives it the scope of its page. */
 export async function fetchComment(
   context: SyncContext,
@@ -457,10 +562,7 @@ export async function fetchComment(
 ): Promise<MirrorRecord | undefined> {
   const comment = await get<NotionComment>(context, http, `/comments/${id(commentId)}`)
   if (!comment || !isString(comment.discussion_id)) return undefined
-  let pageId = knownPageId ?? commentPageId(comment)
-  if (!pageId && isNonEmptyString(comment.parent?.block_id)) {
-    pageId = await pageOfBlock(context, http, comment.parent.block_id)
-  }
+  const pageId = knownPageId ?? (await pageOfComment(context, http, comment))
   const scope = pageId ? await scopeOfPage(context, http, pageId) : undefined
   return commentRecord(comment, { ...(pageId ? { pageId } : {}), ...(scope ? { scope } : {}) })
 }
@@ -472,16 +574,18 @@ function dataSourcesResource(options: SyncOptions): SyncResource {
     pollSeconds: 600,
     async pull(context, cursor) {
       const seen = new Set<string>()
-      return searchPull(context, cursor, 'data_source', options, async (result, http) => {
-        const dataSource = result as NotionDataSource
-        const changes: Change[] = [{ op: 'upsert', record: dataSourceRecord(dataSource) }]
-        const databaseId = dataSource.parent?.database_id
-        if (isNonEmptyString(databaseId) && !seen.has(databaseId)) {
+      return searchPull<NotionDataSource>(context, cursor, {
+        object: 'data_source',
+        now: options.now,
+        async each(dataSource, { http }) {
+          const changes = [upsert(dataSourceRecord(dataSource))]
+          const databaseId = dataSource.parent?.database_id
+          if (!isNonEmptyString(databaseId) || seen.has(databaseId)) return { changes }
           seen.add(databaseId)
           const database = await get<NotionDatabase>(context, http, `/databases/${id(databaseId)}`)
-          if (database) changes.push({ op: 'upsert', record: databaseRecord(database) })
-        }
-        return { changes }
+          if (database) changes.push(upsert(databaseRecord(database)))
+          return { changes }
+        },
       })
     },
     async fetch(context, target) {
@@ -510,20 +614,16 @@ const usersResource: SyncResource = {
   async pull(context, cursor) {
     const state = parseState<{ c?: string }>(cursor)
     const http = notionHttp(context)
-    const response = await http.request<List<NotionUser>>({
+    const { data } = await http.request<List<NotionUser> | undefined>({
       url: '/users',
-      query: { page_size: 100, ...(state.c ? { start_cursor: state.c } : {}) },
-      ...(context.signal ? { signal: context.signal } : {}),
+      query: pageQuery(state.c),
+      ...withSignal(context.signal),
     })
-    const changes: Change[] = []
-    for (const user of response.data?.results ?? []) {
-      if (isPlainObject(user) && isString(user.id))
-        changes.push({ op: 'upsert', record: userRecord(user) })
-    }
-    const next = response.data?.next_cursor
-    if (response.data?.has_more === true && isNonEmptyString(next)) {
-      return { changes, done: false, cursor: JSON.stringify({ c: next }) }
-    }
+    const changes = resultsOf(data)
+      .filter(user => isPlainObject(user) && isString(user.id))
+      .map(user => upsert(userRecord(user)))
+    const next = nextOf(data)
+    if (next !== undefined) return { changes, done: false, cursor: JSON.stringify({ c: next }) }
     // The next poll starts again at the first page.
     return { changes, done: true, nextPoll: '{}' }
   },
