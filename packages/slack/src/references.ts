@@ -28,11 +28,12 @@ export const references: readonly Reference[] = [
     resolve: match => (match[1] ? ref('channel', match[1]) : undefined),
   },
   {
-    pattern: /<#([CG][A-Z0-9]{2,})(?:\|[^>]*)?>/g,
+    // Slack escapes `<` in a label. A label that takes it makes a hostile text very slow.
+    pattern: /<#([CG][A-Z0-9]{2,})(?:\|[^<>]*)?>/g,
     resolve: match => (match[1] ? ref('channel', match[1]) : undefined),
   },
   {
-    pattern: /<@([UW][A-Z0-9]{2,})(?:\|[^>]*)?>/g,
+    pattern: /<@([UW][A-Z0-9]{2,})(?:\|[^<>]*)?>/g,
     resolve: match => (match[1] ? ref('user', match[1]) : undefined),
   },
 ]

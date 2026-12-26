@@ -101,14 +101,7 @@ function listResource(options: {
       if (!next) return { changes, done: true, nextPoll: JSON.stringify({ v: 1 }) }
       return { changes, done: false, cursor: JSON.stringify({ v: 1, c: next }) }
     },
-    async fetch(context, target: RecordRef) {
-      try {
-        return await options.one(context, target.id)
-      } catch (error) {
-        if (GONE.has(slackError(error) ?? '')) return undefined
-        throw error
-      }
-    },
+    fetch: (context, target) => unlessGone(() => options.one(context, target.id)),
   }
 }
 
@@ -205,118 +198,152 @@ function skipChannel(state: MessagesCursor): MessagesCursor {
   return advance({ ...state, threads: [], historyDone: true })
 }
 
-function messagesResource(now: () => Date): SyncResource {
-  const seconds = (): number => Math.floor(now().getTime() / 1000)
+/** The page after one step of a pass that is not done. */
+function stepPage(state: MessagesCursor, changes: Change[] = []): SyncPage {
+  return { changes, done: false, cursor: JSON.stringify(state) }
+}
 
-  function start(context: SyncContext, cursor: string | undefined): MessagesCursor {
-    const raw = decode<MessagesCursor & { since?: string }>(cursor)
-    if (isArray(raw.queue) && isString(raw.oldest) && isNumber(raw.started)) {
-      return raw as MessagesCursor
-    }
-    // A new pass. `since` comes from `nextPoll` of the pass before. With no `since`, it is
-    // the backfill: it goes back `backfillDays` days and no further.
-    const oldest = isString(raw.since)
-      ? raw.since
-      : String(seconds() - Math.round(backfillDays(context) * 86_400))
-    return { v: 1, oldest, started: seconds(), queue: [] }
+function startOf(
+  context: SyncContext,
+  cursor: string | undefined,
+  now: () => Date,
+): MessagesCursor {
+  const raw = decode<MessagesCursor & { since?: string }>(cursor)
+  if (isArray(raw.queue) && isString(raw.oldest) && isNumber(raw.started)) {
+    return raw as MessagesCursor
   }
+  const seconds = (): number => Math.floor(now().getTime() / 1000)
+  // A new pass. `since` comes from `nextPoll` of the pass before. With no `since`, it is
+  // the backfill: it goes back `backfillDays` days and no further.
+  const oldest = isString(raw.since)
+    ? raw.since
+    : String(Math.max(0, seconds() - Math.round(backfillDays(context) * 86_400)))
+  return { v: 1, oldest, started: seconds(), queue: [] }
+}
 
-  const page = (state: MessagesCursor, changes: Change[] = []): SyncPage => ({
-    changes,
-    done: false,
-    cursor: JSON.stringify(state),
+function nextThread(state: MessagesCursor): MessagesCursor {
+  return advance({ ...state, threads: state.threads?.slice(1), replies: undefined })
+}
+
+/** The state that goes on after an error, or the error again when the pass must stop. */
+function stateAfter(state: MessagesCursor, error: unknown): MessagesCursor {
+  if (SKIP_CHANNEL.has(slackError(error) ?? '')) return skipChannel(state)
+  throw error
+}
+
+function changesOf(context: SyncContext, messages: readonly Native[], channel: string): Change[] {
+  const workspace = workspaceOf(context.connection)
+  return messages.flatMap(message => messageChanges(message, channel, workspace))
+}
+
+/** The replies of one thread, one page. */
+async function repliesStep(
+  context: SyncContext,
+  state: MessagesCursor,
+  [channel, root]: readonly [string, string],
+): Promise<SyncPage> {
+  let body: Native
+  try {
+    body = await slackCall<Native>(context, 'conversations.replies', {
+      channel,
+      ts: root,
+      limit: PAGE_SIZE.replies,
+      cursor: state.replies,
+    })
+  } catch (error) {
+    if (slackError(error) === 'thread_not_found') return stepPage(nextThread(state))
+    return stepPage(stateAfter(state, error))
+  }
+  const changes = changesOf(context, list(body['messages']), channel)
+  const next = nextCursor(body)
+  return stepPage(next ? advance({ ...state, replies: next }) : nextThread(state), changes)
+}
+
+/** One history page of one channel. */
+async function historyStep(
+  context: SyncContext,
+  state: MessagesCursor,
+  channel: string,
+): Promise<SyncPage> {
+  let body: Native
+  try {
+    body = await slackCall<Native>(context, 'conversations.history', {
+      channel,
+      oldest: state.oldest,
+      limit: PAGE_SIZE.history,
+      cursor: state.history,
+    })
+  } catch (error) {
+    return stepPage(stateAfter(state, error))
+  }
+  const messages = list(body['messages'])
+  const threads = messages
+    .filter(message => isThreadRoot(message) && Number(message['reply_count'] ?? 1) > 0)
+    .map(message => message['ts'] as string)
+  const history = nextCursor(body)
+  const historyDone = history === undefined
+  return stepPage(
+    advance({ ...state, threads, replies: undefined, history, historyDone }),
+    changesOf(context, messages, channel),
+  )
+}
+
+/** One page of the channel list. */
+async function channelsStep(context: SyncContext, state: MessagesCursor): Promise<SyncPage> {
+  const body = await slackCall<Native>(context, 'conversations.list', {
+    types: channelTypes(context),
+    exclude_archived: true,
+    limit: PAGE_SIZE.channels,
+    cursor: state.list,
   })
+  // A bot can read the history of a channel only when it is a member. A DM has no flag.
+  const queue = list(body['channels'])
+    .filter(item => item['is_member'] !== false && isString(item['id']))
+    .map(item => item['id'] as string)
+  return stepPage({ ...state, listed: true, list: nextCursor(body), queue })
+}
 
+/** Reads one message of a channel: a root or a plain message, or else a reply. */
+async function readMessage(
+  context: SyncContext,
+  { channel, ts }: { channel: string; ts: string },
+): Promise<Native | undefined> {
+  const only = { latest: ts, oldest: ts, inclusive: true, limit: 1 }
+  const find = (body: Native): Native | undefined =>
+    list(body['messages']).find(message => message['ts'] === ts)
+  return (
+    find(await slackCall<Native>(context, 'conversations.history', { channel, ...only })) ??
+    // A reply is not in the history of the channel. `conversations.replies` has it.
+    find(await slackCall<Native>(context, 'conversations.replies', { channel, ts, ...only }))
+  )
+}
+
+/** The answer of a read. `undefined` when Slack says that the record is gone. */
+async function unlessGone<T>(read: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await read()
+  } catch (error) {
+    if (GONE.has(slackError(error) ?? '')) return undefined
+    throw error
+  }
+}
+
+function messagesResource(now: () => Date): SyncResource {
   return {
     name: 'messages',
     types: ['message', 'thread'],
     pollSeconds: 300,
     async pull(context, cursor): Promise<SyncPage> {
-      const state = start(context, cursor)
-      const workspace = workspaceOf(context.connection)
+      const state = startOf(context, cursor, now)
       const channel = state.queue[0]
-
-      // 1. The replies of one thread, one page.
-      if (channel !== undefined && state.threads && state.threads.length > 0) {
-        const root = state.threads[0]!
-        let body: Native
-        try {
-          body = await slackCall<Native>(context, 'conversations.replies', {
-            channel,
-            ts: root,
-            limit: PAGE_SIZE.replies,
-            cursor: state.replies,
-          })
-        } catch (error) {
-          const code = slackError(error)
-          if (code === 'thread_not_found') {
-            return page(advance({ ...state, threads: state.threads.slice(1), replies: undefined }))
-          }
-          if (SKIP_CHANNEL.has(code ?? '')) return page(skipChannel(state))
-          throw error
-        }
-        const changes = list(body['messages']).flatMap(message =>
-          messageChanges(message, channel, workspace),
-        )
-        const next = nextCursor(body)
-        return page(
-          advance(
-            next
-              ? { ...state, replies: next }
-              : { ...state, threads: state.threads.slice(1), replies: undefined },
-          ),
-          changes,
-        )
-      }
-
-      // 2. One history page of one channel.
       if (channel !== undefined) {
-        let body: Native
-        try {
-          body = await slackCall<Native>(context, 'conversations.history', {
-            channel,
-            oldest: state.oldest,
-            limit: PAGE_SIZE.history,
-            cursor: state.history,
-          })
-        } catch (error) {
-          if (SKIP_CHANNEL.has(slackError(error) ?? '')) return page(skipChannel(state))
-          throw error
-        }
-        const messages = list(body['messages'])
-        const changes = messages.flatMap(message => messageChanges(message, channel, workspace))
-        const threads = messages
-          .filter(message => isThreadRoot(message) && Number(message['reply_count'] ?? 1) > 0)
-          .map(message => message['ts'] as string)
-        const next = nextCursor(body)
-        return page(
-          advance({
-            ...state,
-            threads,
-            replies: undefined,
-            history: next,
-            historyDone: next === undefined,
-          }),
-          changes,
-        )
+        const root = state.threads?.[0]
+        return root === undefined
+          ? historyStep(context, state, channel)
+          : repliesStep(context, state, [channel, root])
       }
-
-      // 3. One page of the channel list.
-      if (!state.listed || state.list !== undefined) {
-        const body = await slackCall<Native>(context, 'conversations.list', {
-          types: channelTypes(context),
-          exclude_archived: true,
-          limit: PAGE_SIZE.channels,
-          cursor: state.list,
-        })
-        // A bot can read the history of a channel only when it is a member. A DM has no flag.
-        const queue = list(body['channels'])
-          .filter(item => item['is_member'] !== false && isString(item['id']))
-          .map(item => item['id'] as string)
-        return page({ ...state, listed: true, list: nextCursor(body), queue })
-      }
-
-      // 4. Each channel is done.
+      if (!state.listed || state.list !== undefined) return channelsStep(context, state)
+      // Each channel is done.
       const since = String(Math.max(0, state.started - OVERLAP_SECONDS))
       return { changes: [], done: true, nextPoll: JSON.stringify({ v: 1, since }) }
     },
@@ -325,34 +352,7 @@ function messagesResource(now: () => Date): SyncResource {
       const id = parseMessageId(target.id)
       if (!id) return undefined
       const workspace = workspaceOf(context.connection)
-      const find = (body: Native): Native | undefined =>
-        list(body['messages']).find(message => message['ts'] === id.ts)
-      let message: Native | undefined
-      try {
-        message = find(
-          await slackCall<Native>(context, 'conversations.history', {
-            channel: id.channel,
-            latest: id.ts,
-            oldest: id.ts,
-            inclusive: true,
-            limit: 1,
-          }),
-        )
-        // A reply is not in the history of the channel. `conversations.replies` has it.
-        message ??= find(
-          await slackCall<Native>(context, 'conversations.replies', {
-            channel: id.channel,
-            ts: id.ts,
-            latest: id.ts,
-            oldest: id.ts,
-            inclusive: true,
-            limit: 1,
-          }),
-        )
-      } catch (error) {
-        if (GONE.has(slackError(error) ?? '')) return undefined
-        throw error
-      }
+      const message = await unlessGone(() => readMessage(context, id))
       if (!message) return undefined
       return target.type === 'thread'
         ? threadRecord(message, id.channel, workspace)

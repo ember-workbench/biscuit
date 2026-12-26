@@ -304,46 +304,38 @@ function tail(method: string): string {
   return method.split('.').at(-1) ?? method
 }
 
+type Access = Pick<Classified, 'access' | 'accessSource'>
+type Rated = Pick<Classified, 'risk' | 'riskSource'>
+
+function accessOf(
+  method: string,
+  review: Review | undefined,
+  swaggerVerb: 'GET' | 'POST' | undefined,
+): Access {
+  if (review?.access) return { access: review.access, accessSource: 'review' }
+  if (swaggerVerb) {
+    return { access: swaggerVerb === 'GET' ? 'read' : 'write', accessSource: 'swagger' }
+  }
+  return { access: READ_WORDS.test(tail(method)) ? 'read' : 'write', accessSource: 'rule' }
+}
+
+function riskOfWrite(method: string, review: Review | undefined): Rated {
+  if (review?.risk) return { risk: review.risk, riskSource: 'review' }
+  if (DESTRUCTIVE_WORDS.test(tail(method))) {
+    return { risk: 'destructive', riskSource: 'rule:destructive-word' }
+  }
+  // An admin write changes a workspace or an organization for each member.
+  if (method.startsWith('admin.')) return { risk: 'public', riskSource: 'rule:admin-write' }
+  if (PUBLIC_METHODS.has(method)) return { risk: 'public', riskSource: 'rule:public-list' }
+  return { risk: 'write', riskSource: 'rule:default-write' }
+}
+
 export function classify(method: string, swaggerVerb: 'GET' | 'POST' | undefined): Classified {
   const review = REVIEW[method]
-  const last = tail(method)
-  const admin = method.startsWith('admin.')
-
-  let access: 'read' | 'write'
-  let accessSource: Classified['accessSource']
-  if (review?.access) {
-    access = review.access
-    accessSource = 'review'
-  } else if (swaggerVerb) {
-    access = swaggerVerb === 'GET' ? 'read' : 'write'
-    accessSource = 'swagger'
-  } else {
-    access = READ_WORDS.test(last) ? 'read' : 'write'
-    accessSource = 'rule'
-  }
-
-  let risk: Risk
-  let riskSource: string
-  if (access === 'read') {
-    risk = 'read'
-    riskSource = accessSource === 'review' ? 'review' : `access:${accessSource}`
-  } else if (review?.risk) {
-    risk = review.risk
-    riskSource = 'review'
-  } else if (DESTRUCTIVE_WORDS.test(last)) {
-    risk = 'destructive'
-    riskSource = 'rule:destructive-word'
-  } else if (admin) {
-    // An admin write changes a workspace or an organization for each member.
-    risk = 'public'
-    riskSource = 'rule:admin-write'
-  } else if (PUBLIC_METHODS.has(method)) {
-    risk = 'public'
-    riskSource = 'rule:public-list'
-  } else {
-    risk = 'write'
-    riskSource = 'rule:default-write'
-  }
+  const { access, accessSource } = accessOf(method, review, swaggerVerb)
+  const readSource = accessSource === 'review' ? 'review' : `access:${accessSource}`
+  const { risk, riskSource }: Rated =
+    access === 'read' ? { risk: 'read', riskSource: readSource } : riskOfWrite(method, review)
   return { access, accessSource, risk, riskSource, ...(review ? { note: review.note } : {}) }
 }
 

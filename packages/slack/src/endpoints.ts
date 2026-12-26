@@ -36,6 +36,15 @@ export const REAUTH_ERRORS: ReadonlySet<string> = new Set([
 /** Error codes that mean a rate limit. Slack also answers these with HTTP 429. Source: docs. */
 export const RATE_LIMIT_ERRORS: ReadonlySet<string> = new Set(['ratelimited', 'rate_limited'])
 
+/** Error codes that say nothing about the grant: the same call can work later. Source: docs. */
+export const TEMPORARY_ERRORS: ReadonlySet<string> = new Set([
+  ...RATE_LIMIT_ERRORS,
+  'fatal_error',
+  'internal_error',
+  'request_timeout',
+  'service_unavailable',
+])
+
 /**
  * Bot scopes that the mirror and the main actions need. A host app can ask for other scopes:
  * see `createSlack({ botScopes })`. Source: docs and the scopes of the 2020 OpenAPI file.

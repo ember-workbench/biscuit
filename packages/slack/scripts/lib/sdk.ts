@@ -4,22 +4,9 @@ import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import ts from 'typescript'
+import { cleanDoc, readMethods, type SdkMethod } from './methods.ts'
 
 export type Schema = { [key: string]: unknown }
-
-export interface SdkMethod {
-  /** The Slack method, for example `chat.postMessage`. */
-  readonly method: string
-  readonly argsType: string
-  readonly responseType: string
-  /** `true` when the SDK lets a caller pass no argument object. */
-  readonly optionalArgs: boolean
-  /** `true` for a method that the SDK runs as several HTTP calls (`files.uploadV2`). */
-  readonly composite: boolean
-  readonly description?: string
-  readonly docs?: string
-  readonly deprecated: boolean
-}
 
 /**
  * A stand-in for `WebClient.ts`, which the schema folder does not hold. The response types
@@ -45,19 +32,135 @@ export type WebClientEvent = string;
 /** A type that JSON cannot hold: a function, a `Buffer`, a `Stream`. */
 export class Unsupported extends Error {}
 
-function cleanDoc(text: string): string {
-  return text
-    .replace(/\{@link\s+(\S+?)(?:\s+([^}]*))?\}/g, (_all, url: string, label?: string) =>
-      label?.trim() ? label.trim() : url,
-    )
-    .replace(/\s*\n\s*/g, ' ')
-    .replace(/\s+\.$/, '.')
-    .trim()
-}
-
 function partsText(parts: readonly ts.SymbolDisplayPart[] | undefined): string {
   return (parts ?? []).map(part => part.text).join('')
 }
+
+/** A compiler host that finds `WEB_CLIENT_STUB` at one path, and each other file on the disk. */
+function stubHost(options: ts.CompilerOptions, stubPath: string): ts.CompilerHost {
+  const host = ts.createCompilerHost(options)
+  const readFile = host.readFile.bind(host)
+  const fileExists = host.fileExists.bind(host)
+  const getSourceFile = host.getSourceFile.bind(host)
+  host.fileExists = path => resolve(path) === stubPath || fileExists(path)
+  host.readFile = path => (resolve(path) === stubPath ? WEB_CLIENT_STUB : readFile(path))
+  host.getSourceFile = (path, languageVersion, ...rest) =>
+    resolve(path) === stubPath
+      ? ts.createSourceFile(path, WEB_CLIENT_STUB, languageVersion, true)
+      : getSourceFile(path, languageVersion, ...rest)
+  return host
+}
+
+/** What the shapes of an arguments type say about one key. */
+interface Slot {
+  /** The schemas of the key, by their JSON text. */
+  readonly schemas: Map<string, Schema>
+  requiredIn: number
+  description?: string
+  deprecated?: boolean
+}
+
+/** A key that JSON cannot hold. */
+export interface DroppedKey {
+  readonly key: string
+  readonly required: boolean
+  readonly reason: string
+}
+
+const isOptional = (symbol: ts.Symbol): boolean => Boolean(symbol.flags & ts.SymbolFlags.Optional)
+
+function slotSchema(slot: Slot): Schema {
+  return {
+    ...unionOf([...slot.schemas.values()]),
+    ...(slot.description ? { description: slot.description } : {}),
+    ...(slot.deprecated ? { deprecated: true } : {}),
+  }
+}
+
+/** The object schema of the keys of `count` shapes, with no property for a dropped key. */
+function slotsSchema(
+  slots: ReadonlyMap<string, Slot>,
+  dropped: ReadonlySet<string>,
+  count: number,
+): Schema {
+  const sorted = [...slots].sort(([a], [b]) => a.localeCompare(b))
+  const required = sorted.filter(([, slot]) => slot.requiredIn === count).map(([name]) => name)
+  const properties: Record<string, Schema> = {}
+  for (const [name, slot] of sorted) if (!dropped.has(name)) properties[name] = slotSchema(slot)
+  return { type: 'object', properties, ...(required.length > 0 ? { required } : {}) }
+}
+
+/** One schema for some constants. `undefined` when one of the other schemas accepts them. */
+function constantsSchema(values: readonly unknown[], rest: readonly Schema[]): Schema | undefined {
+  const [kind, ...others] = new Set(values.map(value => typeof value))
+  const type = others.length === 0 ? { type: kind } : {}
+  if (others.length === 0 && rest.some(schema => schema['type'] === kind)) return undefined
+  if (values.length === 2 && values.includes(true) && values.includes(false)) {
+    return { type: 'boolean' }
+  }
+  return values.length === 1 ? { ...type, const: values[0] } : { ...type, enum: values }
+}
+
+function unionOf(schemas: readonly Schema[]): Schema {
+  const list = [...new Map(schemas.map(schema => [JSON.stringify(schema), schema])).values()]
+  // `{}` accepts each value, so a union with it is `{}`.
+  if (list.some(schema => Object.keys(schema).length === 0)) return {}
+  const constants = list.filter(schema => 'const' in schema).map(schema => schema['const'])
+  const rest = list.filter(schema => !('const' in schema))
+  const merged = constants.length > 0 ? constantsSchema(constants, rest) : undefined
+  const all = merged ? [...rest, merged] : rest
+  return all.length === 1 ? all[0]! : { anyOf: all }
+}
+
+const { TypeFlags } = ts
+
+/** The types with one plain schema, by their flags. */
+const PLAIN: readonly (readonly [number, Schema])[] = [
+  [TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter, {}],
+  [TypeFlags.Null, { type: 'null' }],
+  [TypeFlags.Boolean, { type: 'boolean' }],
+  [TypeFlags.String | TypeFlags.TemplateLiteral | TypeFlags.StringMapping, { type: 'string' }],
+  [TypeFlags.Number, { type: 'number' }],
+  [TypeFlags.BigInt | TypeFlags.BigIntLiteral, { type: 'integer' }],
+]
+
+/** The types that JSON cannot hold, by their flags. */
+const NOT_JSON: readonly (readonly [number, string])[] = [
+  [TypeFlags.Never, 'never'],
+  [TypeFlags.Undefined | TypeFlags.Void, 'undefined'],
+  [TypeFlags.ESSymbol | TypeFlags.UniqueESSymbol, 'symbol'],
+]
+
+/** The rules that come last, for a type that is none of the shapes. */
+const REST: readonly (readonly [number, Schema])[] = [
+  [TypeFlags.NonPrimitive, { type: 'object' }],
+  [TypeFlags.Index, { type: 'string' }],
+  [TypeFlags.Conditional | TypeFlags.IndexedAccess | TypeFlags.Substitution, {}],
+]
+
+function byFlags<T>(type: ts.Type, rules: readonly (readonly [number, T])[]): T | undefined {
+  return rules.find(([flags]) => type.flags & flags)?.[1]
+}
+
+function primitiveSchema(type: ts.Type): Schema | undefined {
+  const reason = byFlags(type, NOT_JSON)
+  if (reason) throw new Unsupported(reason)
+  if (type.flags & TypeFlags.BooleanLiteral) {
+    return { const: (type as ts.Type & { intrinsicName: string }).intrinsicName === 'true' }
+  }
+  if (type.isStringLiteral() || type.isNumberLiteral()) return { const: type.value }
+  const plain = byFlags(type, PLAIN)
+  return plain && { ...plain }
+}
+
+/** The primitive of `string & {}` and friends: a primitive with a brand. */
+function brandedPrimitive(type: ts.Type): ts.Type | undefined {
+  if (!type.isIntersection()) return undefined
+  return type.types.find(item => item.flags & (TypeFlags.StringLike | TypeFlags.NumberLike))
+}
+
+const isAbsent = (type: ts.Type): boolean =>
+  Boolean(type.flags & (TypeFlags.Undefined | TypeFlags.Void))
 
 export class Sdk {
   readonly program: ts.Program
@@ -76,12 +179,7 @@ export class Sdk {
   constructor(root: string, packageDir: string) {
     this.root = root
     const require = createRequire(join(packageDir, 'package.json'))
-    const slackTypes = join(
-      dirname(require.resolve('@slack/types/package.json')),
-      'dist/index.d.ts',
-    )
     const nodeTypes = dirname(require.resolve('@types/node/package.json'))
-    const stubPath = resolve(root, 'WebClient.ts')
     const options: ts.CompilerOptions = {
       target: ts.ScriptTarget.ES2022,
       module: ts.ModuleKind.ESNext,
@@ -90,25 +188,23 @@ export class Sdk {
       noEmit: true,
       skipLibCheck: true,
       types: [],
-      paths: { '@slack/types': [slackTypes] },
+      paths: {
+        '@slack/types': [
+          join(dirname(require.resolve('@slack/types/package.json')), 'dist/index.d.ts'),
+        ],
+      },
     }
-    const host = ts.createCompilerHost(options)
-    const readFile = host.readFile.bind(host)
-    const fileExists = host.fileExists.bind(host)
-    const getSourceFile = host.getSourceFile.bind(host)
-    host.fileExists = path => resolve(path) === stubPath || fileExists(path)
-    host.readFile = path => (resolve(path) === stubPath ? WEB_CLIENT_STUB : readFile(path))
-    host.getSourceFile = (path, languageVersion, ...rest) =>
-      resolve(path) === stubPath
-        ? ts.createSourceFile(path, WEB_CLIENT_STUB, languageVersion, true)
-        : getSourceFile(path, languageVersion, ...rest)
     const roots = [
       resolve(root, 'types/request/index.ts'),
       resolve(root, 'types/response/index.ts'),
       join(nodeTypes, 'index.d.ts'),
     ]
     for (const path of roots) if (!existsSync(path)) throw new Error(`Missing ${path}`)
-    this.program = ts.createProgram(roots, options, host)
+    this.program = ts.createProgram(
+      roots,
+      options,
+      stubHost(options, resolve(root, 'WebClient.ts')),
+    )
     this.checker = this.program.getTypeChecker()
     this.requestExports = this.exportsOf(roots[0]!)
     this.responseExports = this.exportsOf(roots[1]!)
@@ -130,56 +226,7 @@ export class Sdk {
       ts.ScriptTarget.ES2022,
       true,
     )
-    const out: SdkMethod[] = []
-    const visit = (node: ts.Node, trail: readonly string[]): void => {
-      if (
-        (ts.isPropertyAssignment(node) || ts.isPropertyDeclaration(node)) &&
-        node.initializer &&
-        ts.isCallExpression(node.initializer) &&
-        ts.isIdentifier(node.initializer.expression)
-      ) {
-        const call = node.initializer
-        const binder = (call.expression as ts.Identifier).text
-        const [args, response] = call.typeArguments ?? []
-        if (/^bind(ApiCall|FilesUploadV2)/.test(binder) && args && response) {
-          const literal = call.arguments[1]
-          const composite = binder === 'bindFilesUploadV2'
-          const method =
-            literal && ts.isStringLiteral(literal)
-              ? literal.text
-              : [...trail, node.name.getText(source)].join('.')
-          const docs = ts.getJSDocCommentsAndTags(node).filter(ts.isJSDoc)
-          const tags = docs.flatMap(doc => [...(doc.tags ?? [])])
-          const tagText = (name: string): string | undefined => {
-            const tag = tags.find(item => item.tagName.text === name)
-            if (!tag) return undefined
-            // `getTextOfJSDocComment` drops the URL of a link, so the raw text is read.
-            const raw = tag.getText(source).replace(new RegExp(`^@${name}\\s*`), '')
-            return cleanDoc(raw.replace(/^\s*\*\s?/gm, ''))
-          }
-          const see = tags.find(item => item.tagName.text === 'see')?.getText(source)
-          const url = see && /https?:\/\/[^\s}]+/.exec(see)?.[0]
-          out.push({
-            method,
-            argsType: args.getText(source),
-            responseType: response.getText(source),
-            optionalArgs: binder === 'bindApiCallWithOptionalArgument',
-            composite,
-            ...(tagText('description') ? { description: tagText('description')! } : {}),
-            ...(url ? { docs: url } : {}),
-            deprecated: tags.some(item => item.tagName.text === 'deprecated'),
-          })
-          return
-        }
-      }
-      const name =
-        (ts.isPropertyAssignment(node) || ts.isPropertyDeclaration(node)) && node.name
-          ? [...trail, node.name.getText(source)]
-          : trail
-      ts.forEachChild(node, child => visit(child, name))
-    }
-    visit(source, [])
-    return out
+    return readMethods(source)
   }
 
   /** The types of an arguments expression: one exported name, or a union of names. */
@@ -208,7 +255,7 @@ export class Sdk {
   private variants(type: ts.Type, depth = 0): ts.Type[] {
     if (type.isUnion()) {
       return type.types
-        .filter(member => !(member.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Void)))
+        .filter(member => !isAbsent(member))
         .flatMap(member => this.variants(member, depth + 1))
     }
     return [type]
@@ -223,73 +270,54 @@ export class Sdk {
   flatObject(
     types: readonly ts.Type[],
     omit: ReadonlySet<string>,
-  ): { schema: Schema; dropped: { key: string; required: boolean; reason: string }[] } {
+  ): { schema: Schema; dropped: DroppedKey[] } {
     const variants = types.flatMap(type => this.variants(type))
     if (variants.length === 0) throw new Unsupported('no object shape')
-    const droppedIn = new Map<string, { count: number; reason: string }>()
-    interface Slot {
-      schemas: Schema[]
-      seen: Set<string>
-      requiredIn: number
-      description?: string
-      deprecated?: boolean
-    }
     const slots = new Map<string, Slot>()
+    const droppedIn = new Map<string, { count: number; reason: string }>()
+    const add = (prop: ts.Symbol): void => {
+      try {
+        this.addKey(slots, prop)
+      } catch (error) {
+        if (!(error instanceof Unsupported)) throw error
+        // A key that JSON cannot hold (a `Buffer`): the action cannot send it.
+        const entry = droppedIn.get(prop.name) ?? { count: 0, reason: error.message }
+        if (!isOptional(prop)) entry.count += 1
+        droppedIn.set(prop.name, entry)
+      }
+    }
     for (const variant of variants) {
-      // `object`: an argument object with no known key.
-      if (variant.flags & ts.TypeFlags.NonPrimitive) continue
-      if (!(variant.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) {
-        throw new Unsupported(`arguments are not an object: ${this.checker.typeToString(variant)}`)
-      }
-      for (const prop of this.checker.getPropertiesOfType(variant)) {
-        if (omit.has(prop.name)) continue
-        const propType = this.checker.getTypeOfSymbol(prop)
-        let schema: Schema | undefined
-        try {
-          schema = this.propertySchema(propType)
-        } catch (error) {
-          if (!(error instanceof Unsupported)) throw error
-          // A key that JSON cannot hold (a `Buffer`): the action cannot send it.
-          const entry = droppedIn.get(prop.name) ?? { count: 0, reason: error.message }
-          if (!(prop.flags & ts.SymbolFlags.Optional)) entry.count += 1
-          droppedIn.set(prop.name, entry)
-          continue
-        }
-        if (!schema) continue
-        const slot = slots.get(prop.name) ?? { schemas: [], seen: new Set(), requiredIn: 0 }
-        slots.set(prop.name, slot)
-        const key = JSON.stringify(schema)
-        if (!slot.seen.has(key)) {
-          slot.seen.add(key)
-          slot.schemas.push(schema)
-        }
-        if (!(prop.flags & ts.SymbolFlags.Optional)) slot.requiredIn += 1
-        const doc = this.docOf(prop)
-        slot.description ??= doc.description
-        slot.deprecated ??= doc.deprecated
-      }
+      for (const prop of this.keysOf(variant)) if (!omit.has(prop.name)) add(prop)
     }
-    const properties: Record<string, Schema> = {}
-    const required: string[] = []
-    for (const [name, slot] of [...slots].sort(([a], [b]) => a.localeCompare(b))) {
-      const merged = this.union(slot.schemas)
-      properties[name] = {
-        ...merged,
-        ...(slot.description ? { description: slot.description } : {}),
-        ...(slot.deprecated ? { deprecated: true } : {}),
-      }
-      if (slot.requiredIn === variants.length) required.push(name)
-    }
-    const dropped = [...droppedIn].map(([key, entry]) => ({
+    const dropped = [...droppedIn].map(([key, { count, reason }]) => ({
       key,
-      required: entry.count === variants.length,
-      reason: entry.reason,
+      required: count === variants.length,
+      reason,
     }))
-    for (const { key } of dropped) delete properties[key]
-    return {
-      schema: { type: 'object', properties, ...(required.length > 0 ? { required } : {}) },
-      dropped,
+    return { schema: slotsSchema(slots, new Set(droppedIn.keys()), variants.length), dropped }
+  }
+
+  /** The keys of one shape of an arguments type. */
+  private keysOf(variant: ts.Type): ts.Symbol[] {
+    // `object`: an argument object with no known key.
+    if (variant.flags & TypeFlags.NonPrimitive) return []
+    if (!(variant.flags & (TypeFlags.Object | TypeFlags.Intersection))) {
+      throw new Unsupported(`arguments are not an object: ${this.checker.typeToString(variant)}`)
     }
+    return this.checker.getPropertiesOfType(variant)
+  }
+
+  private addKey(slots: Map<string, Slot>, prop: ts.Symbol): void {
+    const schema = this.propertySchema(this.checker.getTypeOfSymbol(prop))
+    if (!schema) return
+    const slot: Slot = slots.get(prop.name) ?? { schemas: new Map(), requiredIn: 0 }
+    slots.set(prop.name, slot)
+    const key = JSON.stringify(schema)
+    if (!slot.schemas.has(key)) slot.schemas.set(key, schema)
+    if (!isOptional(prop)) slot.requiredIn += 1
+    const doc = this.docOf(prop)
+    slot.description ??= doc.description
+    slot.deprecated ??= doc.deprecated
   }
 
   // ───────────── Types to JSON Schema ─────────────
@@ -306,42 +334,13 @@ export class Sdk {
 
   /** The schema of a property type. `undefined` for `never` and `undefined`: no such key. */
   private propertySchema(type: ts.Type): Schema | undefined {
-    if (type.flags & (ts.TypeFlags.Never | ts.TypeFlags.Undefined | ts.TypeFlags.Void)) {
+    if (type.flags & (TypeFlags.Never | TypeFlags.Undefined | TypeFlags.Void)) {
       return undefined
     }
     return this.schema(type, 0)
   }
 
-  private union(schemas: readonly Schema[]): Schema {
-    const unique = new Map<string, Schema>()
-    for (const schema of schemas) unique.set(JSON.stringify(schema), schema)
-    const list = [...unique.values()]
-    // `{}` accepts each value, so a union with it is `{}`.
-    if (list.some(schema => Object.keys(schema).length === 0)) return {}
-    const constants = list.filter(schema => 'const' in schema)
-    const rest = list.filter(schema => !('const' in schema))
-    const merged: Schema[] = [...rest]
-    if (constants.length > 0) {
-      const values = constants.map(schema => schema['const'])
-      const kinds = new Set(values.map(value => typeof value))
-      const covered = rest.some(schema => kinds.size === 1 && schema['type'] === [...kinds][0])
-      if (!covered) {
-        const type = kinds.size === 1 ? { type: [...kinds][0] } : {}
-        if (values.length === 2 && values.includes(true) && values.includes(false)) {
-          merged.push({ type: 'boolean' })
-        } else
-          merged.push(
-            values.length === 1 ? { ...type, const: values[0] } : { ...type, enum: values },
-          )
-      }
-    }
-    if (merged.length === 1) return merged[0]!
-    return { anyOf: merged }
-  }
-
   private defName(symbol: ts.Symbol): string {
-    const known = this.defNames.get(symbol)
-    if (known) return known
     const file = symbol.declarations?.[0]?.getSourceFile().fileName ?? ''
     const response = /types\/response\/(\w+)\.ts$/.exec(file)?.[1]
     const base = (
@@ -358,7 +357,7 @@ export class Sdk {
   private named(type: ts.Type): ts.Symbol | undefined {
     if (type.aliasSymbol) return type.aliasTypeArguments?.length ? undefined : type.aliasSymbol
     const symbol = type.getSymbol()
-    if (!symbol || !(type.flags & ts.TypeFlags.Object)) return undefined
+    if (!symbol || !(type.flags & TypeFlags.Object)) return undefined
     if (!(symbol.flags & (ts.SymbolFlags.Interface | ts.SymbolFlags.Class))) return undefined
     const reference = type as ts.TypeReference
     if (reference.typeArguments?.length) return undefined
@@ -378,136 +377,122 @@ export class Sdk {
   }
 
   schema(type: ts.Type, depth: number): Schema {
-    const { checker } = this
-    const flags = type.flags
     if (depth > 40) return {}
-    if (flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return {}
-    if (flags & ts.TypeFlags.Never) throw new Unsupported('never')
-    if (flags & ts.TypeFlags.Null) return { type: 'null' }
-    if (flags & ts.TypeFlags.BooleanLiteral) {
-      return { const: (type as ts.Type & { intrinsicName: string }).intrinsicName === 'true' }
-    }
-    if (type.isStringLiteral() || type.isNumberLiteral()) return { const: type.value }
-    if (flags & ts.TypeFlags.Boolean) return { type: 'boolean' }
-    if (flags & (ts.TypeFlags.String | ts.TypeFlags.TemplateLiteral | ts.TypeFlags.StringMapping)) {
-      return { type: 'string' }
-    }
-    if (flags & ts.TypeFlags.Number) return { type: 'number' }
-    if (flags & (ts.TypeFlags.BigInt | ts.TypeFlags.BigIntLiteral)) return { type: 'integer' }
-    if (flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Void)) throw new Unsupported('undefined')
-    if (flags & (ts.TypeFlags.ESSymbol | ts.TypeFlags.UniqueESSymbol)) {
-      throw new Unsupported('symbol')
-    }
-    if (flags & ts.TypeFlags.TypeParameter) return {}
-
+    const primitive = primitiveSchema(type)
+    if (primitive) return primitive
     const symbol = this.named(type)
-    if (symbol && !this.external(symbol) && !checker.isArrayType(type)) {
-      const known = this.defNames.get(symbol)
-      if (known) return { $ref: `#/components/schemas/${known}` }
-      const name = this.defName(symbol)
-      const doc = this.docOf(symbol)
-      try {
-        const body = this.structure(type, depth + 1)
-        this.defs.set(name, { ...body, ...(doc.description && !body['description'] ? doc : {}) })
-      } catch (error) {
-        this.defNames.delete(symbol)
-        this.usedNames.delete(name)
-        throw error
-      }
-      return { $ref: `#/components/schemas/${name}` }
+    if (symbol && !this.external(symbol) && !this.checker.isArrayType(type)) {
+      return { $ref: `#/components/schemas/${this.define(symbol, type, depth)}` }
     }
     return this.structure(type, depth + 1)
+  }
+
+  /** The name of the shared definition of a type. The first use writes the definition. */
+  private define(symbol: ts.Symbol, type: ts.Type, depth: number): string {
+    const known = this.defNames.get(symbol)
+    if (known) return known
+    const name = this.defName(symbol)
+    const doc = this.docOf(symbol)
+    try {
+      const body = this.structure(type, depth + 1)
+      this.defs.set(name, { ...body, ...(doc.description && !body['description'] ? doc : {}) })
+    } catch (error) {
+      this.defNames.delete(symbol)
+      this.usedNames.delete(name)
+      throw error
+    }
+    return name
   }
 
   private structure(type: ts.Type, depth: number): Schema {
     const { checker } = this
     if (type.isUnion()) {
-      const members = type.types.filter(
-        member => !(member.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Void)),
-      )
-      return this.union(members.map(member => this.schema(member, depth)))
+      const members = type.types.filter(member => !isAbsent(member))
+      return unionOf(members.map(member => this.schema(member, depth)))
     }
-    if (checker.isTupleType(type)) {
-      const reference = type as ts.TupleTypeReference
-      const elements = checker.getTypeArguments(reference)
-      const flagsOf = reference.target.elementFlags
-      const min = flagsOf.filter(flag => flag & ts.ElementFlags.Required).length
-      const open = flagsOf.some(flag => flag & ts.ElementFlags.Variable)
-      return {
-        type: 'array',
-        items: this.union(elements.map(element => this.schema(element, depth))),
-        ...(min > 0 ? { minItems: min } : {}),
-        ...(open ? {} : { maxItems: elements.length }),
-      }
-    }
+    if (checker.isTupleType(type)) return this.tuple(type as ts.TupleTypeReference, depth)
     if (checker.isArrayType(type)) {
       const [element] = checker.getTypeArguments(type as ts.TypeReference)
       return { type: 'array', items: element ? this.schema(element, depth) : {} }
     }
-    if (type.isIntersection()) {
-      // `string & {}` and friends: a primitive with a brand.
-      const primitive = type.types.find(
-        member => member.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike),
-      )
-      if (primitive) return this.schema(primitive, depth)
+    const primitive = brandedPrimitive(type)
+    if (primitive) return this.schema(primitive, depth)
+    if (type.flags & (TypeFlags.Object | TypeFlags.Intersection)) return this.object(type, depth)
+    const schema = byFlags(type, REST)
+    if (!schema) throw new Unsupported(`no rule for ${checker.typeToString(type)}`)
+    return { ...schema }
+  }
+
+  private tuple(type: ts.TupleTypeReference, depth: number): Schema {
+    const elements = this.checker.getTypeArguments(type)
+    const flagsOf = type.target.elementFlags
+    const min = flagsOf.filter(flag => flag & ts.ElementFlags.Required).length
+    const open = flagsOf.some(flag => flag & ts.ElementFlags.Variable)
+    return {
+      type: 'array',
+      items: unionOf(elements.map(element => this.schema(element, depth))),
+      ...(min > 0 ? { minItems: min } : {}),
+      ...(open ? {} : { maxItems: elements.length }),
     }
-    if (type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection)) {
-      const symbol = type.getSymbol() ?? type.aliasSymbol
-      if (this.external(symbol)) {
-        throw new Unsupported(`${symbol?.name ?? 'a library type'} is not JSON`)
-      }
-      if (type.getCallSignatures().length > 0 || type.getConstructSignatures().length > 0) {
-        throw new Unsupported('a function is not JSON')
-      }
-      const properties: Record<string, Schema> = {}
-      const required: string[] = []
-      for (const prop of checker.getPropertiesOfType(type)) {
-        let schema: Schema | undefined
-        try {
-          schema = this.propertySchema(checker.getTypeOfSymbol(prop))
-        } catch (error) {
-          // In a response, a key with a type that JSON cannot hold accepts any value.
-          if (!this.lenient || !(error instanceof Unsupported)) throw error
-          schema = {}
-        }
-        if (!schema) continue
-        properties[prop.name] = { ...schema, ...this.docOf(prop) }
-        if (!(prop.flags & ts.SymbolFlags.Optional)) required.push(prop.name)
-      }
-      const index = checker.getIndexInfosOfType(type)[0]
-      return {
-        type: 'object',
-        ...(Object.keys(properties).length > 0 ? { properties } : {}),
-        ...(required.length > 0 ? { required } : {}),
-        ...(index ? { additionalProperties: this.schema(index.type, depth) } : {}),
-      }
+  }
+
+  /** Refuses a class of a library and a function. */
+  private assertData(type: ts.Type): void {
+    const symbol = type.getSymbol() ?? type.aliasSymbol
+    if (this.external(symbol)) {
+      throw new Unsupported(`${symbol?.name ?? 'a library type'} is not JSON`)
     }
-    if (type.flags & ts.TypeFlags.NonPrimitive) return { type: 'object' }
-    if (type.flags & ts.TypeFlags.Index) return { type: 'string' }
-    if (
-      type.flags &
-      (ts.TypeFlags.Conditional | ts.TypeFlags.IndexedAccess | ts.TypeFlags.Substitution)
-    ) {
-      return {}
+    if (type.getCallSignatures().length > 0 || type.getConstructSignatures().length > 0) {
+      throw new Unsupported('a function is not JSON')
     }
-    throw new Unsupported(`no rule for ${checker.typeToString(type)}`)
+  }
+
+  private object(type: ts.Type, depth: number): Schema {
+    this.assertData(type)
+    const properties: Record<string, Schema> = {}
+    const required: string[] = []
+    for (const prop of this.checker.getPropertiesOfType(type)) {
+      const schema = this.valueSchema(prop)
+      if (!schema) continue
+      properties[prop.name] = { ...schema, ...this.docOf(prop) }
+      if (!isOptional(prop)) required.push(prop.name)
+    }
+    const index = this.checker.getIndexInfosOfType(type)[0]
+    return {
+      type: 'object',
+      ...(Object.keys(properties).length > 0 ? { properties } : {}),
+      ...(required.length > 0 ? { required } : {}),
+      ...(index ? { additionalProperties: this.schema(index.type, depth) } : {}),
+    }
+  }
+
+  /** The schema of a key of an object. */
+  private valueSchema(prop: ts.Symbol): Schema | undefined {
+    try {
+      return this.propertySchema(this.checker.getTypeOfSymbol(prop))
+    } catch (error) {
+      // In a response, a key with a type that JSON cannot hold accepts any value.
+      if (this.lenient && error instanceof Unsupported) return {}
+      throw error
+    }
   }
 
   /** The definitions that a schema uses, and the ones those use. */
   closure(schemas: readonly unknown[]): Record<string, Schema> {
     const out = new Map<string, Schema>()
+    const follow = (ref: string): void => {
+      const name = ref.slice('#/components/schemas/'.length)
+      const def = this.defs.get(name)
+      if (!def || out.has(name)) return
+      out.set(name, def)
+      walk(def)
+    }
     const walk = (value: unknown): void => {
       if (Array.isArray(value)) return void value.forEach(walk)
       if (value === null || typeof value !== 'object') return
       for (const [key, item] of Object.entries(value)) {
-        if (key === '$ref' && typeof item === 'string') {
-          const name = item.slice('#/components/schemas/'.length)
-          const def = this.defs.get(name)
-          if (def && !out.has(name)) {
-            out.set(name, def)
-            walk(def)
-          }
-        } else walk(item)
+        if (key === '$ref' && typeof item === 'string') follow(item)
+        else walk(item)
       }
     }
     walk(schemas)
