@@ -113,7 +113,7 @@ class ConnectorAuth(TypedDict):
     flow: Literal["redirect", "token", "none"]
 
 
-SharedType = Literal["person", "message", "thread", "work-item", "repo"]
+SharedType = Literal["person", "message", "thread", "work-item", "repo", "event"]
 
 
 class NativeType(TypedDict):

@@ -153,7 +153,7 @@ def test_the_client_options_come_from_the_setting(
         client_for().health()
     assert len(stub.requests) == 1
     assert stub.last.headers["x-app"] == "shop"
-    assert client_for()._transport._timeout == 12
+    assert client_for()._transport._options.timeout == 12
 
 
 def test_a_missing_or_wrong_setting_is_refused(settings: Any, biscuit: dict[str, Any]) -> None:

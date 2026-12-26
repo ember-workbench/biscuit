@@ -69,6 +69,9 @@ def segment(value: object) -> str:
     text = str(value)
     if text == "":
         raise ValueError("A path part must not be empty.")
+    if text in (".", ".."):
+        # `quote` keeps a dot, and a URL parser reads these as a folder: another route.
+        raise ValueError(f"A path part must not be {text!r}.")
     return quote(text, safe="-_.!~*'()")
 
 
@@ -134,29 +137,28 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+# No `repr`: the headers can hold a secret.
+@dataclass(frozen=True, slots=True, repr=False)
+class _Options:
+    """The options of ``BiscuitClient``."""
+
+    auth: Auth | None
+    headers: Mapping[str, str] | None
+    timeout: float
+    retries: int
+    backoff: float
+    max_backoff: float
+    sleep: Callable[[float], object]
+
+
 class _Transport:
     """Sends one operation with urllib. It writes no log, so no token goes in a log."""
 
-    def __init__(
-        self,
-        base_url: str,
-        *,
-        auth: Auth | None,
-        headers: Mapping[str, str] | None,
-        timeout: float,
-        retries: int,
-        backoff: float,
-        max_backoff: float,
-        sleep: Callable[[float], object],
-    ) -> None:
+    def __init__(self, base_url: str, options: _Options) -> None:
         self.base_url = _base(base_url)
-        self._auth = auth
-        self._headers = dict(headers or {})
-        self._timeout = timeout
-        self._retries = retries
-        self._backoff = backoff
-        self._max_backoff = max_backoff
-        self._sleep = sleep
+        self._options = options
+        # A copy: a later change of the mapping of the caller has no effect.
+        self._headers = dict(options.headers or {})
         self._opener = urllib.request.build_opener(_NoRedirect)
 
     def call(
@@ -176,48 +178,30 @@ class _Transport:
                 return self._send(operation, url, body)
             except (BiscuitConnectionError, ApiError) as error:
                 delay = self._retry_delay(error, attempt)
-                if not operation.retry or attempt >= self._retries or delay is None:
+                if not operation.retry or attempt >= self._options.retries or delay is None:
                     raise
             attempt += 1
-            self._sleep(delay)
+            self._options.sleep(delay)
 
     def _retry_delay(self, error: Exception, attempt: int) -> float | None:
         """The seconds to wait before the next try, or ``None`` when the error is final."""
-        ceiling = min(self._max_backoff, self._backoff * 2**attempt)
+        longest = self._options.max_backoff
+        ceiling = min(longest, self._options.backoff * 2**attempt)
         if isinstance(error, RateLimitedError):
             wait = ceiling if error.retry_after is None else error.retry_after
-            return wait if wait <= self._max_backoff else None
+            return wait if wait <= longest else None
         if isinstance(error, ApiError) and error.status not in RETRY_STATUSES:
             return None
         return float(ceiling * (0.5 + random.random() * 0.5))
 
     def _send(self, operation: Operation, url: str, body: object | None) -> Any:
-        headers = {"accept": "application/json", **self._headers}
-        if self._auth is not None:
-            own = self._auth(Request(operation.id, operation.method, url))
-            if not isinstance(own, Mapping):
-                raise ConfigurationError("The `auth` callable must return a mapping of headers.")
-            headers.update(own)
+        headers = self._request_headers(operation, url)
         data = None
         if body is not None:
             data = json.dumps(body).encode("utf-8")
             headers["content-type"] = "application/json"
         request = urllib.request.Request(url, data=data, method=operation.method, headers=headers)
-        try:
-            with self._opener.open(request, timeout=self._timeout) as response:
-                status: int = response.status
-                text: bytes = response.read()
-        except urllib.error.HTTPError as error:
-            with error:
-                raise error_from_response(error.code, error.read(), dict(error.headers)) from None
-        except TimeoutError:
-            raise _timeout(operation) from None
-        except urllib.error.URLError as error:
-            if isinstance(error.reason, TimeoutError):
-                raise _timeout(operation) from None
-            raise _failed(operation, error.reason) from None
-        except (OSError, http.client.HTTPException) as error:
-            raise _failed(operation, error) from None
+        status, text = self._open(operation, request)
         if status == 204:
             return None
         try:
@@ -226,6 +210,42 @@ class _Transport:
             raise InvalidResponseError(
                 f"The Biscuit server gave a {status} answer that is not JSON."
             ) from None
+
+    def _request_headers(self, operation: Operation, url: str) -> dict[str, str]:
+        headers = {"accept": "application/json", **self._headers}
+        if self._options.auth is not None:
+            own = self._options.auth(Request(operation.id, operation.method, url))
+            if not isinstance(own, Mapping):
+                raise ConfigurationError("The `auth` callable must return a mapping of headers.")
+            headers.update(own)
+        return headers
+
+    def _open(self, operation: Operation, request: urllib.request.Request) -> tuple[int, bytes]:
+        """The status and the text of a 2xx answer. Each other result is an error."""
+        try:
+            with self._opener.open(request, timeout=self._options.timeout) as response:
+                return response.status, response.read()
+        except urllib.error.HTTPError as error:
+            with error:
+                raise error_from_response(
+                    error.code, _error_body(error), dict(error.headers)
+                ) from None
+        except TimeoutError:
+            raise _timeout(operation) from None
+        except urllib.error.URLError as error:
+            if isinstance(error.reason, TimeoutError):
+                raise _timeout(operation) from None
+            raise _failed(operation, error.reason) from None
+        except (OSError, http.client.HTTPException) as error:
+            raise _failed(operation, error) from None
+
+
+def _error_body(error: urllib.error.HTTPError) -> bytes:
+    """The text of an answer that is not 2xx. A cut answer still has its status."""
+    try:
+        return error.read()
+    except (OSError, http.client.HTTPException):
+        return b""
 
 
 def _timeout(operation: Operation) -> BiscuitTimeoutError:
@@ -272,6 +292,13 @@ def run_result(body: object) -> RunResult:
     raise InvalidResponseError("The run answer has no known status, or no approval.")
 
 
+def _part(body: object, name: str) -> Any:
+    """One value of a JSON answer that the route promises."""
+    if not isinstance(body, dict) or name not in body:
+        raise InvalidResponseError(f"The answer of the Biscuit server has no `{name}`.")
+    return body[name]
+
+
 class _Resource:
     def __init__(self, transport: _Transport) -> None:
         self._transport = transport
@@ -283,7 +310,7 @@ class Connectors(_Resource):
 
     def list(self) -> list[ConnectorSummary]:
         """Each connector of the server."""
-        return cast("list[ConnectorSummary]", self._call("listConnectors")["connectors"])
+        return cast("list[ConnectorSummary]", _part(self._call("listConnectors"), "connectors"))
 
 
 class Actions(_Resource):
@@ -322,13 +349,13 @@ class Actions(_Resource):
             page = self.list(
                 connector=connector, risk=risk, search=search, limit=limit, cursor=cursor
             )
-            yield from page["actions"]
+            yield from _part(page, "actions")
             cursor = page.get("cursor")
             if cursor is None:
                 return
 
     def get(self, name: str) -> ActionMeta:
-        return cast(ActionMeta, self._call("getAction", {"name": name})["action"])
+        return cast(ActionMeta, _part(self._call("getAction", {"name": name}), "action"))
 
     def run(
         self, name: str, input: object | None = None, *, connection_id: str | None = None
@@ -347,12 +374,12 @@ class Records(_Resource):
     def get(self, ref: RecordRef) -> StoredRecord | None:
         """The record, or ``None`` when it is not there or the caller cannot see it."""
         try:
-            return cast(StoredRecord, self._call("getRecord", _ref(ref))["record"])
+            return cast(StoredRecord, _part(self._call("getRecord", _ref(ref)), "record"))
         except NotFoundError:
             return None
 
     def links(self, ref: RecordRef) -> list[Link]:
-        return cast("list[Link]", self._call("getRecordLinks", _ref(ref))["links"])
+        return cast("list[Link]", _part(self._call("getRecordLinks", _ref(ref)), "links"))
 
 
 def _ref(ref: Mapping[str, object]) -> dict[str, object]:
@@ -367,18 +394,18 @@ class Approvals(_Resource):
 
     def list(self, *, state: ApprovalState | None = None) -> list[Approval]:
         found = self._call("listApprovals", query={"state": state})
-        return cast("list[Approval]", found["approvals"])
+        return cast("list[Approval]", _part(found, "approvals"))
 
     def get(self, id: str) -> Approval:
-        return cast(Approval, self._call("getApproval", {"id": id})["approval"])
+        return cast(Approval, _part(self._call("getApproval", {"id": id}), "approval"))
 
     def approve(self, id: str) -> Approval:
         """The server needs ``canApprove`` to be true for the caller."""
-        return cast(Approval, self._call("approveApproval", {"id": id})["approval"])
+        return cast(Approval, _part(self._call("approveApproval", {"id": id}), "approval"))
 
     def reject(self, id: str, reason: str | None = None) -> Approval:
         found = self._call("rejectApproval", {"id": id}, body=_compact(reason=reason))
-        return cast(Approval, found["approval"])
+        return cast(Approval, _part(found, "approval"))
 
 
 class Connections(_Resource):
@@ -386,7 +413,7 @@ class Connections(_Resource):
 
     def list(self, *, connector: str | None = None) -> list[Connection]:
         found = self._call("listConnections", query={"connector": connector})
-        return cast("list[Connection]", found["connections"])
+        return cast("list[Connection]", _part(found, "connections"))
 
     def get(self, id: str) -> ConnectionDetail:
         """``{"connection": {...}, "sync": [...]}``."""
@@ -429,7 +456,7 @@ class Connections(_Resource):
         """
         body = _compact(token=token, kind=kind, extra=extra, settings=settings)
         found = self._call("createConnectionWithToken", {"connector": connector}, body=body)
-        return cast(Connection, found["connection"])
+        return cast(Connection, _part(found, "connection"))
 
     def remove(self, id: str) -> None:
         self._call("removeConnection", {"id": id})
@@ -445,6 +472,7 @@ class BiscuitClient:
     seconds. ``retries`` counts the extra tries of a read.
     """
 
+    # skillsaw-exempt CQ-PARAM: the keyword options are the public API of the client
     def __init__(
         self,
         base_url: str,
@@ -457,16 +485,8 @@ class BiscuitClient:
         max_backoff: float = 5.0,
         sleep: Callable[[float], object] = time.sleep,
     ) -> None:
-        self._transport = _Transport(
-            base_url,
-            auth=auth,
-            headers=headers,
-            timeout=timeout,
-            retries=retries,
-            backoff=backoff,
-            max_backoff=max_backoff,
-            sleep=sleep,
-        )
+        options = _Options(auth, headers, timeout, retries, backoff, max_backoff, sleep)
+        self._transport = _Transport(base_url, options)
         self.connectors = Connectors(self._transport)
         self.actions = Actions(self._transport)
         self.records = Records(self._transport)
