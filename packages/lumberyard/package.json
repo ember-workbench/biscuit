@@ -1,6 +1,6 @@
 {
   "name": "@biscuit-ts/lumberyard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The Lumberyard connector of Biscuit.",
   "keywords": [
     "biscuit",

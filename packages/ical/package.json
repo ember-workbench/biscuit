@@ -1,6 +1,6 @@
 {
   "name": "@biscuit-ts/ical",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "iCalendar (RFC 5545) events for Biscuit: parse, write, and expand a recurrence in a time zone.",
   "keywords": [
     "biscuit",

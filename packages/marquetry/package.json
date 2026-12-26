@@ -1,6 +1,6 @@
 {
   "name": "@biscuit-ts/marquetry",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Biscuit in Marquetry: catalog entries for the shared types, the approval card for generated UI, and tool components for a chat.",
   "keywords": [
     "ember-addon",

@@ -1,6 +1,6 @@
 {
   "name": "@biscuit-ts/millwork",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Biscuit records as typed WarpDrive records, with Millwork codecs.",
   "keywords": [
     "biscuit",
