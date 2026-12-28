@@ -32,9 +32,9 @@ python3 -m http.server 8766 --directory docs/site   # http://localhost:8766/
 - The header and the footer are between markers in `index.html`. Do not edit them. Change
   `workbench-footer.json` at the repo root, then run `node scripts/workbench-footer/footer.mjs`.
   `node --test scripts/*.test.mjs` fails when they are not current.
-- After a change of the components or the demo in the guide, run
-  `LIVERY=A node docs/site/_src/livery/capture.cjs /tmp/livery`, then copy
-  `/tmp/livery/A/screen-*.webp` to `images/`. It needs Playwright with Chromium and the `cwebp`
-  command. `_src/screens.cjs` takes the same screens without a livery.
+- The pictures `images/screen-*.webp` are the first views of the live demos of ember-workbench.dev, so
+  that a picture and its demo are the same. The demos are in `ember-workbench/_demos` of
+  [joegaudet.github.io](https://github.com/joegaudet/joegaudet.github.io), and `scripts/pictures.mjs`
+  there makes the pictures. `_src/screens.cjs` takes light screens of the guide.
 - Run `pnpm exec prettier --check docs/site`.
 - Check the page as BRAND.md section 9 says: 1440 and 390 wide.
