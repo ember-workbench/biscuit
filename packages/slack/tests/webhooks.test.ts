@@ -293,8 +293,12 @@ describe('events (fixtures from the java-slack-sdk samples)', () => {
 
   it('member_joined_channel: reads the channel again', async () => {
     const h = await make()
+    await h.sync('channels')
+    expect(await stored(h, 'channel', 'C0GENERAL')).toMatchObject({ title: '#general' })
+    h.service.reset()
     await deliver(h, 'member-joined-channel')
-    expect(await stored(h, 'channel', 'C0GENERAL')).toBeDefined()
+    expect(h.service.requests.map(request => request.path)).toEqual(['/api/conversations.info'])
+    expect(await stored(h, 'channel', 'C0GENERAL')).toMatchObject({ title: '#general' })
   })
 
   it('user_change and team_join: write the person', async () => {
