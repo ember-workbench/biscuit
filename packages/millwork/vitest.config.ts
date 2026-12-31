@@ -15,7 +15,6 @@ export default defineConfig({
   },
   test: {
     include: ['tests/**/*.test.ts'],
-    passWithNoTests: true,
     server: { deps: { inline: [/@warp-drive/, /@millwork-ts/] } },
   },
 })
