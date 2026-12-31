@@ -707,8 +707,8 @@ importers:
         specifier: ^4.1.8
         version: 4.1.8
       '@hono/node-server':
-        specifier: ^1.13.0
-        version: 1.19.19(hono@4.13.24)
+        specifier: ^2.1.6
+        version: 2.2.0(hono@4.13.24)
       '@types/express':
         specifier: ^5.0.0
         version: 5.0.6
@@ -2249,9 +2249,9 @@ packages:
     peerDependencies:
       hono: ^4
 
-  '@hono/node-server@2.1.11':
-    resolution: {integrity: sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog==}
-    engines: {node: '>=20'}
+  '@hono/node-server@2.2.0':
+    resolution: {integrity: sha512-eRiJ2DMgLE5RPSUmU/MApJpXf5TqK3RnGdqXldPExzX/90FdXN4o92r4TDSXowMSEJ6HSNJB6XfBiuiGsqdP4g==}
+    engines: {node: '>=22.12.0'}
     peerDependencies:
       hono: ^4 || ^5.0.0-0
 
@@ -8288,7 +8288,7 @@ snapshots:
   '@dovetail-ts/server@2.0.1':
     dependencies:
       '@dovetail-ts/protocol': 2.0.1
-      '@hono/node-server': 2.1.11(hono@4.13.24)
+      '@hono/node-server': 2.2.0(hono@4.13.24)
       hono: 4.13.24
       ws: 8.23.2
     transitivePeerDependencies:
@@ -9055,7 +9055,7 @@ snapshots:
     dependencies:
       hono: 4.13.24
 
-  '@hono/node-server@2.1.11(hono@4.13.24)':
+  '@hono/node-server@2.2.0(hono@4.13.24)':
     dependencies:
       hono: 4.13.24
 
