@@ -517,7 +517,8 @@ describe('each broken connector fails the right check', () => {
       widgets(parts => {
         // Only this pattern: the time box includes the start of the worker, so on a busy
         // machine a good pattern can miss a short one. This pattern misses each one.
-        parts.references = [{ pattern: /(a+)+$/g, resolve: () => undefined }]
+        parts.references = []
+        parts.references.push({ pattern: /(a+)+$/g, resolve: () => undefined })
       }),
       { referenceTimeoutMs: 400, referenceSamples: [] },
     )
