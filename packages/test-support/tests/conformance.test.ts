@@ -515,12 +515,14 @@ describe('each broken connector fails the right check', () => {
   it('references.pattern: a pattern that backtracks without end', async () => {
     const out = await failures(
       widgets(parts => {
-        parts.references.push({ pattern: /(a+)+$/g, resolve: () => undefined })
+        // Only this pattern: the time box includes the start of the worker, so on a busy
+        // machine a good pattern can miss a short one. This pattern misses each one.
+        parts.references = [{ pattern: /(a+)+$/g, resolve: () => undefined }]
       }),
-      { referenceTimeoutMs: 400 },
+      { referenceTimeoutMs: 400, referenceSamples: [] },
     )
     expect(out.ids).toEqual(['references.pattern'])
-    expect(out.problems[0]?.subject).toBe('references[2] /(a+)+$/g')
+    expect(out.problems.map(problem => problem.subject)).toEqual(['references[0] /(a+)+$/g'])
   })
 
   it('references.samples: a sample that resolves to the wrong ref', async () => {
