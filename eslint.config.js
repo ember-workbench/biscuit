@@ -1,5 +1,17 @@
 import js from '@eslint/js'
+import emberTemplates from 'eslint-plugin-ember/configs/template-lint-migration'
+import ember from 'eslint-plugin-ember/recommended'
+import globals from 'globals'
 import tseslint from 'typescript-eslint'
+
+// The Ember packages and apps.
+const emberFiles = [
+  'packages/ember',
+  'packages/marquetry',
+  'test-app',
+  'docs-app/app',
+  'docs-app/tests',
+].map(folder => `${folder}/**/*.{ts,gts}`)
 
 export default tseslint.config(
   {
@@ -95,5 +107,22 @@ export default tseslint.config(
     languageOptions: {
       globals: { console: 'readonly', fetch: 'readonly', process: 'readonly' },
     },
+  },
+  // The Ember packages: `.gts` needs the Ember parser. These rules do not use type information.
+  ...[ember.configs.base, ember.configs.gts].map(config => ({ ...config, files: emberFiles })),
+  // The rules of ember-template-lint, as rules of eslint-plugin-ember.
+  ...emberTemplates.map(config => ({ ...config, files: emberFiles })),
+  {
+    files: emberFiles,
+    languageOptions: {
+      parser: ember.parser,
+      parserOptions: { projectService: false, project: null },
+      globals: globals.browser,
+    },
+  },
+  {
+    // The code sample in `<pre>` aligns its comments with spaces. They are not the layout of the page.
+    files: ['docs-app/app/templates/{quick-start,write-a-connector}.gts'],
+    rules: { 'ember/template-no-whitespace-for-layout': 'off' },
   },
 )

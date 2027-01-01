@@ -18,7 +18,6 @@ module('Acceptance | live examples', function (hooks) {
     assert.ok(text('[data-resources-links]').includes('mentions'), 'the links resource')
 
     await fillIn('[data-resources-search]', 'webhook')
-    await settled()
     assert.strictEqual(findAll('[data-resources-records] [data-biscuit-record]').length, 1)
     assert.ok(text('[data-resources-records]').includes('Retry the webhook after a 429'))
   })
@@ -31,7 +30,6 @@ module('Acceptance | live examples', function (hooks) {
 
     // The OAuth start: the page answers a fixed address, and `@navigate` shows it.
     await click('[data-biscuit-connector="github"] [data-biscuit-start="user"]')
-    await settled()
     assert.ok(text('[data-connect-note]').includes('https://github.com/login/oauth/authorize'))
   })
 
@@ -52,7 +50,6 @@ module('Acceptance | live examples', function (hooks) {
     assert.dom('[data-biscuit-approval]').hasAttribute('data-biscuit-risk', 'public')
 
     await click('[data-biscuit-approve]')
-    await settled()
     assert.ok(text('[data-approvals-note]').includes('approved'))
   })
 

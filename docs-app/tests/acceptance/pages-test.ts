@@ -1,6 +1,6 @@
 import { module, test } from 'qunit'
 import { setupApplicationTest } from 'ember-qunit'
-import { find, findAll, settled, visit } from '@ember/test-helpers'
+import { find, findAll, visit } from '@ember/test-helpers'
 import { pages } from 'docs-app/router'
 import { setupNoConsoleErrors } from 'docs-app/tests/helpers/console'
 
@@ -12,7 +12,6 @@ module('Acceptance | pages', function (hooks) {
     for (const page of group.items) {
       test(`${group.title} › ${page.title} renders`, async function (assert) {
         await visit(page.route === 'index' ? '/' : `/${page.route}`)
-        await settled()
         assert.dom('main h1').exists({ count: 1 }, 'one h1')
         assert.ok((find('main h1')?.textContent ?? '').trim().length > 3, 'the heading has text')
         assert.ok((find('main')?.textContent ?? '').trim().length > 400, 'the page has content')
