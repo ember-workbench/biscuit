@@ -1,0 +1,11 @@
+# The Python files that are not in a package: the sample of the guide. The package in python/ has
+# its own configuration, with the same rules.
+target-version = "py311"
+line-length = 100
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "S110", "S113", "S602", "ASYNC251"]
+
+[lint.per-file-ignores]
+# The sample shows parts of two files of an app, one below the other, with no imports of Django.
+"docs-app/samples/clients/django.py" = ["E402", "F821", "I001"]

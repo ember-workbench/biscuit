@@ -1,0 +1,12 @@
+# The Ruby files that are not in a gem: the sample of the guide. They have the rules of the gem.
+# ruby/check.sh runs them with the bundle of ruby/biscuit-ts-rails.
+inherit_from: ruby/biscuit-ts-rails/.rubocop.yml
+
+# The guide shows this file as it is. It has parts of two files of an app, one below the other.
+Style/FrozenStringLiteralComment:
+  Exclude:
+    - docs-app/samples/clients/rails.rb
+# The sample shows that `tenant_of` gets the user. `lambda(&:organization_id)` hides that.
+Style/SymbolProc:
+  Exclude:
+    - docs-app/samples/clients/rails.rb

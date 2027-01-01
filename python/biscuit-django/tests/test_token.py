@@ -64,6 +64,12 @@ def test_the_lifetime_and_the_audience(token: Token) -> None:
         token.verify(custom.sign(tenant="acme", now=NOW), now=NOW)
 
 
+@pytest.mark.parametrize(("ttl", "seconds"), [(0.5, 1), (1, 1), (1.5, 2)])
+def test_a_short_lifetime_goes_up_to_a_whole_second(ttl: float, seconds: int) -> None:
+    custom = Token(BISCUIT_TEST_SECRET, ttl=ttl)
+    assert custom.verify(custom.sign(tenant="acme", now=NOW), now=NOW)["exp"] == NOW + seconds
+
+
 def test_a_token_needs_a_tenant(token: Token) -> None:
     with pytest.raises(ValueError, match="tenant"):
         token.sign(tenant="")
@@ -133,6 +139,24 @@ def test_verify_reads_each_part_after_the_signature(token: Token) -> None:
     for expires in (None, True, str(NOW + 1), NOW + 1.5):
         with pytest.raises(TokenError, match="expired"):
             token.verify(signed(head, {**payload, "exp": expires}), now=NOW)
+
+
+def test_verify_reads_the_characters_of_url_safe_base64(token: Token) -> None:
+    # Standard base64 has `+` and `/` in the place of `-` and `_`.
+    made = token.sign(tenant="a>>>b???c", user_id="ÿÿÿ", now=NOW)
+    body = made.split(".")[1]
+    assert "-" in body and "_" in body
+    payload = token.verify(made, now=NOW)
+    assert (payload["tenant"], payload["sub"]) == ("a>>>b???c", "ÿÿÿ")
+
+
+def test_verify_refuses_a_part_with_a_character_that_is_not_base64(token: Token) -> None:
+    head, body, _ = token.sign(tenant="acme", now=NOW).split(".")
+    # Four of them, so that the length of the part stays correct.
+    text = f"{head}.{body[:4]}!!!!{body[4:]}"
+    digest = hmac.new(BISCUIT_TEST_SECRET.encode(), text.encode(), hashlib.sha256)
+    with pytest.raises(TokenError, match="not a JWT"):
+        token.verify(f"{text}.{encode(digest.digest())}", now=NOW)
 
 
 @pytest.mark.parametrize(

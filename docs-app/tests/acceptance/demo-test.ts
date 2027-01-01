@@ -89,7 +89,6 @@ module('Acceptance | demo', function (hooks) {
     await click('[data-demo-step]')
     await waitFor('[data-biscuit-reject]')
     await click('[data-biscuit-reject]')
-    await settled()
     assert.dom('[data-biscuit-approval]').hasAttribute('data-biscuit-state', 'rejected')
     assert.dom('[data-demo-messages]').doesNotExist()
     assert.dom('[data-demo-status]').includesText('did not run')

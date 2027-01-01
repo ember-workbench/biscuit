@@ -40,7 +40,7 @@ target-version = "py311"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "S110", "S113", "S602", "ASYNC251"]
 
 [tool.mypy]
 strict = true

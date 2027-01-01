@@ -15,6 +15,9 @@ import { api, setupApi } from 'test-app/tests/helpers/api'
 import { axeViolations } from 'test-app/tests/helpers/axe'
 
 const XSS = '<img src=x onerror="window.__biscuitXss = true"><script>window.__biscuitXss = true</script>'
+/** The elements that the markup of `XSS` can add to the page. */
+const MARKUP = '#ember-testing img, #ember-testing script, #ember-testing a'
+const LINKS = '#ember-testing a, #ember-testing img, #ember-testing [href], #ember-testing [src]'
 const flag = () => (window as unknown as { __biscuitXss?: boolean }).__biscuitXss
 
 module('marquetry | cards of the shared types', function (hooks) {
@@ -253,7 +256,7 @@ module('marquetry | cards of the shared types', function (hooks) {
     await card.record(5).attendees.should.eql([`${XSS} (Accepted)`])
     await card.source.should.equal(`From ${XSS}`)
     await card.markupCount.should.equal(0)
-    assert.strictEqual(document.querySelectorAll('#ember-testing :is(img, script, a)').length, 0)
+    assert.strictEqual(document.querySelectorAll(MARKUP).length, 0)
     await settled()
     assert.strictEqual(flag(), undefined, 'no handler of the markup ran')
     assert.deepEqual(errors, [])
@@ -271,7 +274,7 @@ module('marquetry | cards of the shared types', function (hooks) {
 
       assert.true((await card.text()).includes(XSS), 'the markup is in the page as text')
       await card.markupCount.should.equal(0)
-      assert.strictEqual(document.querySelectorAll('#ember-testing :is(img, script, a)').length, 0)
+      assert.strictEqual(document.querySelectorAll(MARKUP).length, 0)
       await settled()
       assert.strictEqual(flag(), undefined, 'no handler of the markup ran')
     })
@@ -311,7 +314,7 @@ module('marquetry | cards of the shared types', function (hooks) {
       await card.recordCount.should.equal(5)
       await card.linkCount.should.equal(0)
       await card.imageCount.should.equal(0)
-      assert.strictEqual(document.querySelectorAll('#ember-testing :is(a, img, [href], [src])').length, 0)
+      assert.strictEqual(document.querySelectorAll(LINKS).length, 0)
       assert.strictEqual(flag(), undefined)
     })
   }

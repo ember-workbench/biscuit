@@ -11,3 +11,8 @@ for package in biscuit-django; do
   uv run mypy
   uv run pytest
 done
+# The sample of the guide, which is not in a package (ruff.toml).
+echo "== docs-app/samples"
+cd "$root/.."
+uv run --project python/biscuit-django ruff check docs-app/samples
+uv run --project python/biscuit-django ruff format --check docs-app/samples

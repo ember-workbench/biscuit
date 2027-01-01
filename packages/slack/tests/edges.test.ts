@@ -18,6 +18,8 @@ import {
   messageRecord,
   serializeArguments,
   slackAuth,
+  slackCall,
+  slackClassify,
   slackSync,
   slackWebhooks,
   threadRecord,
@@ -203,6 +205,59 @@ describe('the answer of a call', () => {
       rateLimit: { remaining: 0, resetAt: new Date(NOW.getTime() + 2000).toISOString() },
       retryAfterSeconds: 2,
     })
+  })
+
+  it('makes a long or strange error code short and plain', () => {
+    const error = check({ ok: false, error: 'a b'.repeat(40) })
+    expect(error.details).toEqual({ error: 'a_b'.repeat(40).slice(0, 80) })
+  })
+
+  it('tells why Slack refused the token', () => {
+    const revoked = { ok: false, error: 'token_revoked', needed: 'chat:write' }
+    expect(check(revoked)).toMatchObject({
+      status: 200,
+      details: { error: 'token_revoked', needed: 'chat:write' },
+    })
+  })
+
+  it('names the needed scope only for a missing scope that Slack names', () => {
+    const shown = (data: object) => check({ ok: false, ...data }).message
+    expect(shown({ error: 'missing_scope' })).not.toContain('Needed')
+    expect(shown({ error: 'not_allowed', needed: 'chat:write' })).not.toContain('Needed')
+  })
+
+  it.each(['-5', 'soon', 'Infinity', '0'])('gives no wait for Retry-After: %s', wait => {
+    const limited = { ok: false, error: 'ratelimited' }
+    expect(check(limited, { 'retry-after': wait }).details).toEqual({
+      error: 'ratelimited',
+      rateLimit: { remaining: 0 },
+    })
+  })
+
+  it.each([
+    ['0', { kind: 'rate-limited', retryAfterSeconds: 0 }],
+    ['-5', { kind: 'rate-limited' }],
+    ['soon', { kind: 'rate-limited' }],
+    ['Infinity', { kind: 'rate-limited' }],
+  ])('tells the client the wait of Retry-After: %s', (wait, expected) => {
+    const headers = new Headers({ 'retry-after': wait })
+    const data = { ok: false, error: 'ratelimited' }
+    expect(slackClassify({ status: 200, headers, data })).toEqual(expected)
+  })
+
+  it.each([
+    ['a good answer that has an error text', { ok: true, error: 'ratelimited' }],
+    ['an error that is not a text', { ok: false, error: ['ratelimited'] }],
+    ['a failure with no error', { ok: false }],
+    ['a list', [{ ok: false, error: 'ratelimited' }]],
+    ['no body', null],
+  ])('does not classify %s', (_name, data) => {
+    expect(slackClassify({ status: 200, headers: new Headers(), data })).toBeUndefined()
+  })
+
+  it('names the method of a call that fails', async () => {
+    const call = slackCall(sync({ 'users.info': 'fatal_error' }) as never, 'users.info')
+    await expect(call).rejects.toThrow(/^slack\.users\.info: .*fatal_error/)
   })
 
   it('makes no form of an input that is not an object', () => {
