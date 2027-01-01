@@ -103,6 +103,14 @@ def test_user_id_of_and_tenant_of_can_be_callables(
     assert (payload["tenant"], payload["sub"]) == ("org-7", "service")
 
 
+def test_user_id_of_gets_the_request(
+    biscuit: dict[str, Any], stub: StubServer, token: Token
+) -> None:
+    biscuit["user_id_of"] = lambda request: request.headers["x-user"]
+    get_client(request_of(**{"x-org": "acme", "x-user": "u-9"})).health()
+    assert caller_of(stub, token)["sub"] == "u-9"
+
+
 def test_auth_for_replaces_the_token(biscuit: dict[str, Any], stub: StubServer) -> None:
     def auth_for(request: HttpRequest) -> Any:
         key = request.headers["x-key"]
@@ -121,6 +129,13 @@ def test_the_token_claims_come_from_the_setting(biscuit: dict[str, Any], stub: S
     signer = Token(test_settings.BISCUIT_TEST_SECRET, audience="biscuit-staging", ttl=300)
     payload = signer.verify(stub.last.headers["authorization"].split()[1])
     assert payload["exp"] - payload["iat"] == 300
+
+
+@pytest.mark.usefixtures("biscuit")
+def test_a_token_has_60_seconds_with_no_setting(stub: StubServer, token: Token) -> None:
+    client_for("acme").health()
+    payload = caller_of(stub, token)
+    assert payload["exp"] - payload["iat"] == 60
 
 
 @pytest.mark.usefixtures("biscuit")
@@ -178,6 +193,8 @@ def test_the_system_check(settings: Any, biscuit: dict[str, Any]) -> None:
     found = check_settings()
     assert [error.id for error in found] == ["biscuit_django.E001"]
     assert "short" not in found[0].msg
+    # `manage.py check` runs it too.
+    assert checks.run_checks() == found
     settings.BISCUIT = {"base_url": "https://app.example.com/biscuit", "auth_for": lambda r: None}
     assert check_settings() == []
     settings.BISCUIT = {
