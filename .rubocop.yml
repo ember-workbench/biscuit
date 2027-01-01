@@ -6,3 +6,7 @@ inherit_from: ruby/biscuit-ts-rails/.rubocop.yml
 Style/FrozenStringLiteralComment:
   Exclude:
     - docs-app/samples/clients/rails.rb
+# The sample shows that `tenant_of` gets the user. `lambda(&:organization_id)` hides that.
+Style/SymbolProc:
+  Exclude:
+    - docs-app/samples/clients/rails.rb
