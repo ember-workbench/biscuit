@@ -29,7 +29,7 @@ jobs:
 
   npm:
     needs: release
-    if: needs.release.outputs.publish == 'true'
+    if: &publish needs.release.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -39,3 +39,51 @@ jobs:
         with:
           sha: ${{ needs.release.outputs.sha }}
           npm-token: ${{ secrets.NPM_TOKEN }}
+
+  pypi-build:
+    needs: release
+    if: *publish
+    uses: ember-workbench/release-kit/.github/workflows/build-distributions.yml@422bfc178d2ced54c4f8619d0ec3219e31296b08
+    permissions:
+      contents: read
+    with:
+      sha: ${{ needs.release.outputs.sha }}
+      registry: pypi
+      prebuild: node scripts/prepack-native.mjs
+      packages: python/biscuit-django biscuit-django
+
+  pypi:
+    needs: pypi-build
+    if: needs.pypi-build.outputs.artifact != ''
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: ember-workbench/release-kit/actions/publish-pypi@422bfc178d2ced54c4f8619d0ec3219e31296b08
+        with:
+          artifact: ${{ needs.pypi-build.outputs.artifact }}
+
+  rubygems-build:
+    needs: release
+    if: *publish
+    uses: ember-workbench/release-kit/.github/workflows/build-distributions.yml@422bfc178d2ced54c4f8619d0ec3219e31296b08
+    permissions:
+      contents: read
+    with:
+      sha: ${{ needs.release.outputs.sha }}
+      registry: rubygems
+      prebuild: node scripts/prepack-native.mjs
+      packages: ruby/biscuit-ts-rails biscuit-ts-rails
+
+  rubygems:
+    needs: rubygems-build
+    if: needs.rubygems-build.outputs.artifact != ''
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: ember-workbench/release-kit/actions/publish-rubygems@422bfc178d2ced54c4f8619d0ec3219e31296b08
+        with:
+          artifact: ${{ needs.rubygems-build.outputs.artifact }}

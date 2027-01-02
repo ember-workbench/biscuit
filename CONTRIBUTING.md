@@ -57,6 +57,11 @@ The tag starts automatic publication. You can ignore the generic Changesets sugg
 The npm job uses trusted publishing with provenance and skips published versions.
 The optional `NPM_TOKEN` supports packages without trusted publishing.
 
+The RubyGems and PyPI jobs run `node scripts/prepack-native.mjs` in disposable checkouts.
+It copies the version from `packages/core/package.json` into the gem and Django package before each build.
+Keep the development versions and lockfiles unchanged in the version PR.
+Configure both trusted publishers for `ember-workbench/biscuit`, workflow `release.yml`, and environment `release`.
+
 For the local tools, install dependencies in an adjacent `release-kit` checkout with `npm ci`.
 
 **A new package** cannot publish through OIDC until its name is on npm: npm sets a trusted
