@@ -1,6 +1,6 @@
 {
   "name": "@biscuit-ts/store",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The Postgres mirror, the link tables, search and the encrypted token store of Biscuit.",
   "keywords": [
     "biscuit",

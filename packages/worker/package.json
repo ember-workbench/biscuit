@@ -1,6 +1,6 @@
 {
   "name": "@biscuit-ts/worker",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The worker process of Biscuit: backfill, polling, refetch and the sync status.",
   "keywords": [
     "biscuit",
