@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   release:
-    uses: ember-workbench/release-kit/.github/workflows/release.yml@422bfc178d2ced54c4f8619d0ec3219e31296b08
+    uses: ember-workbench/release-kit/.github/workflows/release.yml@7891561277fdf22fed0f00abc9a292d80f93ffff
     permissions:
       actions: read
       contents: read
@@ -35,7 +35,7 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - uses: ember-workbench/release-kit/actions/publish-npm@422bfc178d2ced54c4f8619d0ec3219e31296b08
+      - uses: ember-workbench/release-kit/actions/publish-npm@7891561277fdf22fed0f00abc9a292d80f93ffff
         with:
           sha: ${{ needs.release.outputs.sha }}
           npm-token: ${{ secrets.NPM_TOKEN }}
@@ -43,7 +43,7 @@ jobs:
   pypi-build:
     needs: release
     if: *publish
-    uses: ember-workbench/release-kit/.github/workflows/build-distributions.yml@422bfc178d2ced54c4f8619d0ec3219e31296b08
+    uses: ember-workbench/release-kit/.github/workflows/build-distributions.yml@7891561277fdf22fed0f00abc9a292d80f93ffff
     permissions:
       contents: read
     with:
@@ -60,14 +60,14 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: ember-workbench/release-kit/actions/publish-pypi@422bfc178d2ced54c4f8619d0ec3219e31296b08
+      - uses: ember-workbench/release-kit/actions/publish-pypi@7891561277fdf22fed0f00abc9a292d80f93ffff
         with:
           artifact: ${{ needs.pypi-build.outputs.artifact }}
 
   rubygems-build:
     needs: release
     if: *publish
-    uses: ember-workbench/release-kit/.github/workflows/build-distributions.yml@422bfc178d2ced54c4f8619d0ec3219e31296b08
+    uses: ember-workbench/release-kit/.github/workflows/build-distributions.yml@7891561277fdf22fed0f00abc9a292d80f93ffff
     permissions:
       contents: read
     with:
@@ -84,6 +84,6 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: ember-workbench/release-kit/actions/publish-rubygems@422bfc178d2ced54c4f8619d0ec3219e31296b08
+      - uses: ember-workbench/release-kit/actions/publish-rubygems@7891561277fdf22fed0f00abc9a292d80f93ffff
         with:
           artifact: ${{ needs.rubygems-build.outputs.artifact }}
