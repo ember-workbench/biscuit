@@ -1,7 +1,7 @@
 name: pages
 
 # Publishes docs/site to GitHub Pages, with the guide (docs-app) built into guide/.
-# release.yml dispatches this after publishing.
+# The site refreshes after publishing.
 on:
   push:
     branches: [main]
@@ -11,6 +11,9 @@ on:
       - 'packages/*/src/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
 
 concurrency:
   group: pages
@@ -23,6 +26,11 @@ jobs:
   # The build and the deploy are two jobs. In one job, the deploy step asked for the artifact
   # too soon after the upload and did not find it, and a second run uploaded a second artifact.
   build:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
     permissions:
       contents: read
       pages: read

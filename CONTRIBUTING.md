@@ -43,40 +43,29 @@ python3 -m http.server 8766 --directory _site   # http://localhost:8766/
 
 ## Releasing
 
-A release is cut by pushing a tag. Nothing publishes on merge.
+The [release kit](https://github.com/ember-workbench/release-kit) manages releases through `.github/workflows/release.yml`.
+Each push to `main` starts Changesets and CI in parallel.
+Changesets opens a draft version PR when changesets are pending. Updates preserve its draft or ready state.
 
-1. PRs that change a published package carry a changeset (`pnpm changeset`). While any are
-   pending on `main`, CI keeps a "chore: version packages" PR open with the next version and
-   the changelogs.
-2. Merge that PR.
-3. Tag the merge commit with the new version and push the tag:
+1. Add a changeset with `pnpm changeset` for each change to a published package.
+2. Review the proposed versions and changelogs in the version PR.
+3. Select **Ready for review** to run product tests. All draft PRs skip these tests.
+4. Merge the version PR after the checks pass.
 
-   ```bash
-   git switch main && git pull
-   git tag -a v1.2.3 -m v1.2.3
-   git push origin v1.2.3
-   ```
+After CI passes on the merge commit, the release App verifies the version changes and creates the tag.
+The tag starts automatic publication. You can ignore the generic Changesets suggestion to publish manually.
+The npm job uses trusted publishing with provenance and skips published versions.
+The optional `NPM_TOKEN` supports packages without trusted publishing.
 
-`release.yml` checks that the tag is on `main` and matches every public package's version,
-publishes whatever is not already on npm through `scripts/release-kit/publish.mjs` (OIDC trusted
-publishing with provenance; an optional `NPM_TOKEN` secret publishes a package that has no trust
-setting yet), then creates the GitHub release. If a run fails, re-run it: it skips what is
-already published.
-
-`release.yml` and `scripts/release-kit/` come from the Ember Workbench release kit. Do not edit
-them. Change `release-kit.json`, then run `node scripts/release-kit/release-kit.mjs`. The test
-`scripts/release-kit.test.mjs` fails when they are not current. `scripts/release-kit/README.md`
-has the details.
+For the local tools, install dependencies in an adjacent `release-kit` checkout with `npm ci`.
 
 **A new package** cannot publish through OIDC until its name is on npm: npm sets a trusted
 publisher only for a name that exists. Before the version PR that adds the package merges, claim
-the name from your laptop with `node scripts/release-kit/claim.mjs <name> --yes`. It publishes a
+the name from your laptop with `node ../release-kit/tools/claim.mjs <name> --yes`. It publishes a
 deprecated 0.0.0 stub with 2FA, and sets `ember-workbench/biscuit` / `release.yml` as the trusted
 publisher. The tag release then publishes the first real version through OIDC.
 
-The version PR is opened by a GitHub App, not `GITHUB_TOKEN`: GitHub runs no workflows for
-pushes made with `GITHUB_TOKEN`, so the PR would never get its required checks. One App serves
-every repository that uses this workflow. To set it up:
+Automatic tagging requires a version PR from the release App. Configure the App once per repository.
 
 1. Create a GitHub App (Settings → Developer settings → GitHub Apps → New) with webhooks off and
    repository permissions **Contents: read and write** and **Pull requests: read and write**.
@@ -85,12 +74,10 @@ every repository that uses this workflow. To set it up:
    add the variable `RELEASE_APP_CLIENT_ID` (the App's client ID) and the secret
    `RELEASE_APP_PRIVATE_KEY` (the whole `.pem` file).
 
-Until the App is configured, `release.yml`'s version job is skipped rather than failing.
-
 **First release checklist** (needs the maintainer):
 
 1. Create the `@biscuit-ts` npm org.
 2. Create the release App, install it, and add `RELEASE_APP_CLIENT_ID` / `RELEASE_APP_PRIVATE_KEY`.
-3. Claim each new name with `node scripts/release-kit/claim.mjs <name> --yes`. The script sets
+3. Claim each new name with `node ../release-kit/tools/claim.mjs <name> --yes`. The script sets
    `ember-workbench/biscuit` / `release.yml` as the trusted publisher.
-4. Merge the version PR, then push the tag.
+4. Merge the version PR. The release App tags it after CI passes.

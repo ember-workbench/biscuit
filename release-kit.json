@@ -1,7 +1,0 @@
-{
-  "repo": "ember-workbench/biscuit",
-  "npm": {
-    "packages": "packages/*"
-  },
-  "pages": true
-}

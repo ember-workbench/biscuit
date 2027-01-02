@@ -17,7 +17,6 @@
     "format:check": "prettier --check .",
     "test": "vitest run && node --test scripts/*.test.mjs packages/cli/tests/*.test.mjs",
     "clean": "rm -rf packages/*/dist packages/*/declarations packages/*/*.tsbuildinfo test-app/dist",
-    "release": "pnpm build && node scripts/release-kit/publish.mjs",
     "test:ember": "pnpm --filter test-app test",
     "test:guide": "pnpm --filter docs-app test",
     "guide:build": "pnpm --filter docs-app run build"
