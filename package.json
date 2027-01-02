@@ -8,6 +8,7 @@
   },
   "license": "MIT",
   "scripts": {
+    "build:pages": "pnpm build && pnpm guide:build && cp -R docs/site _site",
     "build": "node scripts/tsc-build.mjs --force && pnpm -r --filter './packages/*' run build",
     "typecheck": "node scripts/tsc-build.mjs && pnpm typecheck:tools && pnpm -r --if-present run typecheck",
     "typecheck:tools": "tsc -p tsconfig.tools.json",
