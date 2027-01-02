@@ -2,11 +2,12 @@ name: ci
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -14,6 +15,7 @@ permissions:
 
 jobs:
   static:
+    if: github.event.pull_request.draft != true
     name: lint, format, build, typecheck
     runs-on: ubuntu-latest
     steps:
@@ -32,6 +34,7 @@ jobs:
       - run: pnpm typecheck
 
   test:
+    if: github.event.pull_request.draft != true
     name: unit (node ${{ matrix.node }})
     runs-on: ubuntu-latest
     strategy:
@@ -53,6 +56,7 @@ jobs:
       - run: pnpm test
 
   ember:
+    if: github.event.pull_request.draft != true
     name: ember (test-app)
     runs-on: ubuntu-latest
     steps:
@@ -76,6 +80,7 @@ jobs:
   # The contract specs of both clients read packages/server/openapi.json. It is a committed file,
   # and a unit test of the server keeps it current, so these jobs need no Node build.
   ruby:
+    if: github.event.pull_request.draft != true
     name: ruby ${{ matrix.ruby }} (biscuit-ts-rails)
     runs-on: ubuntu-latest
     strategy:
@@ -96,6 +101,7 @@ jobs:
       - run: sh ruby/check.sh
 
   python:
+    if: github.event.pull_request.draft != true
     name: python ${{ matrix.python }} (biscuit-django)
     runs-on: ubuntu-latest
     strategy:
@@ -112,3 +118,18 @@ jobs:
           python-version: ${{ matrix.python }}
       # ruff, mypy and pytest. `uv run` installs the locked dependencies.
       - run: sh python/check.sh
+
+  health:
+    if: github.event.pull_request.draft != true
+    name: health
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pipx install lizard==1.26.2
+      - run: npx -y @skillsaw/cli@0.26.0 quality gate

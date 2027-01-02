@@ -8,10 +8,6 @@ test-app/dist/
 **/.generated/
 # The plan. Its text is agreed: a format change is a change to the plan.
 docs/prd/
-# The Workbench release kit: a copy, locked by scripts/release-kit/lock.json, and the
-# workflow that it writes from release-kit.json (node scripts/release-kit/release-kit.mjs).
-scripts/release-kit/
-.github/workflows/release.yml
 # The shared Ember Workbench footer: a copy of the kit and the file it writes
 # (`node scripts/workbench-footer/footer.mjs`). A format change makes the copy old.
 scripts/workbench-footer/
