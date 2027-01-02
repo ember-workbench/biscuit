@@ -1,6 +1,6 @@
 {
   "name": "@biscuit-ts/dovetail",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Live updates of the Biscuit mirror through Dovetail.",
   "keywords": [
     "biscuit",

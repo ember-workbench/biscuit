@@ -1,6 +1,6 @@
 {
   "name": "@biscuit-ts/mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Serves the Biscuit tools as an MCP server.",
   "keywords": [
     "biscuit",
